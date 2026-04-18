@@ -1,6 +1,6 @@
 function nvmpv { nvim C:\Users\you\AppData\Roaming\mpv\mpv.conf }
 
-. "C:\Users\you\windows-config\pwsh\display-utils.ps1"
+. "$env:USERPROFILE\windows-config\pwsh\display-utils.ps1"
 
 function Invoke-TabCycle {
     param([int]$Direction)
