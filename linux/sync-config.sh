@@ -4,7 +4,7 @@
 #
 # Copies live config from the system into this repo. Mirror of the Windows
 # windows/sync-config.ps1. Linux-only config goes under linux/; config shared
-# with Windows (nvim, mpv, opencode) goes to the repo root.
+# with Windows (nvim, mpv, opencode, claude) goes to the repo root.
 #
 # By default shows an interactive menu to pick which sections to sync. Use --all
 # to sync everything non-interactively, or pass any combination of section flags
@@ -18,6 +18,7 @@
 #   ./sync-config.sh --nvim
 #   ./sync-config.sh --mpv
 #   ./sync-config.sh --opencode
+#   ./sync-config.sh --claude
 
 set -uo pipefail
 
@@ -140,15 +141,70 @@ sync_opencode() {
     done < <(opencode_files "$OPENCODE_LIVE")
 }
 
+# ---- section: Claude Code (shared with Windows) ---------------------
+CLAUDE_LIVE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+CLAUDE_REPO="$REPO_ROOT/claude"
+
+# ~/.claude is mostly Claude Code's own state (credentials, history, sessions,
+# caches), so only these hand-written paths are synced. skills/synced and
+# skills/.trash belong to the claude.ai skill sync. mods/ holds plugin mods
+# (loaded via CLAUDE_CODE_PLUGIN_DIRS in settings.json), minus what Claude Code
+# generates in them on load. claude/global-config.json in the repo is
+# maintained by hand and left alone (see restore-config.sh).
+CLAUDE_PATHS=(settings.json keybindings.json CLAUDE.md statusline.sh
+              commands agents hooks output-styles skills mods)
+
+# Files under <dir> that belong to CLAUDE_PATHS, relative.
+claude_files() {
+    local p
+    (cd "$1" && for p in "${CLAUDE_PATHS[@]}"; do
+        [[ -e "$p" ]] && find "$p" \( -path 'skills/synced' -o -path 'skills/.trash' \
+            -o -path 'mods/*/.claude-plugin/types' -o -path 'mods/*/tsconfig.json' \
+            -o -name node_modules -o -name '*.bak.*' \) -prune -o -type f -print
+    done | sort)
+}
+
+# The repo is public. An env var or key in settings.json with a secret-looking
+# name and a literal value must never be copied in.
+claude_secrets() {
+    local f
+    while IFS= read -r f; do
+        [[ "$f" == *.json || "$f" == *.jsonc ]] || continue
+        grep -nHEi '"[A-Za-z0-9_]*(api_?key|token|secret|password)"[[:space:]]*:[[:space:]]*"[^"]' "$CLAUDE_LIVE/$f" \
+            | cut -d: -f1,2   # file:line only, never echo the value
+    done < <(claude_files "$CLAUDE_LIVE")
+}
+
+sync_claude() {
+    say "$C_YELLOW" $'\n--- Syncing Claude Code config ---'
+    if [[ ! -d "$CLAUDE_LIVE" ]]; then
+        say "$C_RED" "  warning: not found: ${CLAUDE_LIVE/#$HOME/\~}"
+        return
+    fi
+    local hits
+    hits="$(claude_secrets)"
+    if [[ -n "$hits" ]]; then
+        say "$C_RED" "  refusing to sync: these lines look like inline secrets:"
+        say "$C_RED" "${hits//$HOME/\~}"
+        return
+    fi
+    # Mirror the synced paths, so files deleted locally disappear from the repo too.
+    local p f
+    for p in "${CLAUDE_PATHS[@]}"; do rm -rf "${CLAUDE_REPO:?}/$p"; done
+    while IFS= read -r f; do
+        copy_in "$CLAUDE_LIVE/$f" "$CLAUDE_REPO/$f"
+    done < <(claude_files "$CLAUDE_LIVE")
+}
+
 # ---- argument / menu handling --------------------------------------
-SECTIONS=(zsh wezterm nvim mpv opencode)
+SECTIONS=(zsh wezterm nvim mpv opencode claude)
 declare -A DO=()
 ANY_FLAG=false
 
 for arg in "$@"; do
     case "$arg" in
         --all) for s in "${SECTIONS[@]}"; do DO[$s]=true; done; ANY_FLAG=true ;;
-        --zsh|--wezterm|--nvim|--mpv|--opencode)
+        --zsh|--wezterm|--nvim|--mpv|--opencode|--claude)
             DO[${arg#--}]=true; ANY_FLAG=true ;;
         -h|--help)
             grep -E '^#( |$)' "$0" | sed -E 's/^# ?//'
@@ -168,6 +224,7 @@ if ! $ANY_FLAG; then
     echo "  3) Neovim config (~/.config/nvim)"
     echo "  4) mpv config (~/.config/mpv)"
     echo "  5) opencode config (~/.config/opencode)"
+    echo "  6) Claude Code config (~/.claude)"
     echo "  A) All"
     echo "  Q) Quit"
     printf '%sEnter selection (e.g. '\''1,3'\'' or '\''A'\''): %s' "$C_CYAN" "$C_RESET"
@@ -180,7 +237,7 @@ if ! $ANY_FLAG; then
         *)
             IFS=',' read -ra parts <<< "$choice"
             for p in "${parts[@]}"; do
-                if [[ "$p" =~ ^[1-5]$ ]]; then
+                if [[ "$p" =~ ^[1-6]$ ]]; then
                     DO[${SECTIONS[p-1]}]=true
                 else
                     say "$C_RED" "Ignoring unknown selection: $p"

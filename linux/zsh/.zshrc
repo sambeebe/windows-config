@@ -428,8 +428,9 @@ yy() {
 
 # Hostname in the prompt when SHOW_HOSTNAME is truthy (set-env SHOW_HOSTNAME 1).
 # Checked before every prompt so toggling it takes effect immediately;
-# starship.toml shows $PROMPT_HOST via its env_var module. opencode reads
-# the same variable (opencode/tui-plugins/hostname.tsx).
+# starship.toml shows $PROMPT_HOST via its env_var module. opencode and
+# Claude Code read the same variable (opencode/tui-plugins/hostname.tsx,
+# claude/statusline.sh).
 _prompt_host() {
     if [[ ${SHOW_HOSTNAME:l} == (1|true|yes|on) ]]; then
         export PROMPT_HOST=${HOST%%.*}
@@ -492,7 +493,7 @@ serve() { python3 -m http.server 8000; }
 unfunction sosb 2>/dev/null
 sosb() {
   local name="${1:-kimi}"
-  local build="/home/you/dev/sort-projects/sos-${name}/sos-mod/build"
+  local build="$HOME/dev/sort-projects/sos-${name}/sos-mod/build"
   if [[ ! -d "$build" ]]; then
     echo "Build dir not found: $build" >&2
     return 1
@@ -502,7 +503,7 @@ sosb() {
 unfunction sosr 2>/dev/null
 sosr() {
   local name="${1:-kimi}"
-  local bin="/home/you/dev/sort-projects/sos-${name}/sos-mod/build/src/sound-of-sorting_artefacts/Sound of Sorting"
+  local bin="$HOME/dev/sort-projects/sos-${name}/sos-mod/build/src/sound-of-sorting_artefacts/Sound of Sorting"
   echo "[sosr] running: $bin"
   if [[ ! -x "$bin" ]]; then
     echo "Binary not found: $bin" >&2
@@ -540,6 +541,166 @@ restoggle() { gdisplay res toggle; }
 zoom() { gdisplay scale "$1"; }
 
 ggx() { git log --oneline -n "${1:-10}"; }
+
+# ---- push / pull: copy to the same place on another machine --------
+# A path under your home folder maps to the same path under the other
+# machine's home: ~/dev/x here is C:\Users\you\dev\x on Windows. Hosts are
+# the aliases in ~/.ssh/hosts.conf (machine-local, never in the repo). With no
+# host: argument the default is $MIRROR_HOST (set-env MIRROR_HOST <host>).
+#   push <path>... [host:]          here -> same path on host
+#   pull <path>... [host:]          host -> same path here (pull renders/*.exr
+#                                   works: pull never globs locally)
+#   push <path>... host:<remote>    explicit destination (ending in / = folder)
+#   pull host:<remote> [<folder>]   explicit source, into . by default
+#   -n                              show the sftp commands, copy nothing
+#   -h                              examples
+# Paths outside home have no mirror: they go to (and come from) ~/inbox there.
+# Uses sftp rather than scp: one connection, creates missing folders, and
+# works the same whatever OS or shell the other machine runs.
+_mirror_help() {
+    local h=${MIRROR_HOST:-myhost} default
+    if [[ -n $MIRROR_HOST ]]; then default="$h (MIRROR_HOST)"
+    else default="none set; examples use $h (set-env MIRROR_HOST $h)"; fi
+    command cat <<EOF
+push / pull: copy to the same place on another machine
+Default host: $default. Hosts are the aliases in ~/.ssh/hosts.conf.
+The part of the path after your home folder stays the same: ~/X here is ~/X there.
+Existing files are overwritten. Examples, run from ~/dev/proj:
+
+Send
+  push out.mp4                   -> $h ~/dev/proj/out.mp4
+  push renders                   whole folder -> $h ~/dev/proj/renders/
+  push a.txt b.txt renders       several at once, same rule for each
+  push *.exr                     wildcard, expanded here
+  push ~/notes.md                full paths work too -> $h ~/notes.md
+  push /mnt/data/clip.mov        outside home -> $h ~/inbox/clip.mov
+
+Get back
+  pull out.mp4                   $h ~/dev/proj/out.mp4 -> ./out.mp4
+  pull renders                   whole folder back
+  pull renders/*.exr             wildcard, matched on $h (no quotes needed)
+  pull /mnt/data/clip.mov        $h ~/inbox/clip.mov -> /mnt/data
+
+Exact location on the other side
+  push out.mp4 ${h}:~/Desktop/          into Desktop (trailing / = folder)
+  push out.mp4 ${h}:~/Videos/final.mp4  different folder and name
+  pull ${h}:~/Downloads/clip.mp4        anything there -> current folder
+  pull ${h}:~/Downloads/clip.mp4 /tmp   -> a folder you choose
+
+Other
+  push -n renders                dry run: show what would happen, copy nothing
+  push out.mp4 otherhost:        another host from hosts.conf
+  ssh $h / sftp $h / scp out.mp4 ${h}:   plain ssh tools use the same aliases
+EOF
+}
+_mirror_q() {   # sftp batch quoting into REPLY; with $2, * and ? stay wildcards
+    local q='"' s=$1
+    s=${s//$q/\\$q}
+    [[ -n $2 ]] && { s=${s//\*/$q*$q}; s=${s//\?/$q?$q} }
+    REPLY=$q$s$q
+}
+_mirror_parent() {   # parent of remote path $1 into REPLY
+    if [[ $1 != */* ]]; then REPLY=.
+    else REPLY=${1%/*}; REPLY=${REPLY:-/}; fi
+}
+_mirror_mkdirs() {   # sftp's mkdir makes one level: add one per level of $1 to the caller's $batch
+    [[ -z $1 || $1 == . || $1 == / ]] && return
+    local -a parts=(${(s:/:)1})
+    local i lead=
+    [[ $1 == /* ]] && lead=/
+    for (( i = 1; i <= $#parts; i++ )); do
+        _mirror_q $lead${(j:/:)parts[1,i]}
+        batch+=("-@mkdir $REPLY")
+    done
+}
+_mirror() {
+    # Without this, `1>&3 | grep` below tees stdout into the pipe too (doubled
+    # output) and $pipestatus reports the tee instead of sftp.
+    setopt local_options no_multios
+    local mode=$1; shift
+    local dry= host= remote= explicit= a dir dest shown from to qa code REPLY
+    local -a paths pairs
+    local -aU batch=(@progress)
+    for a in "$@"; do
+        # A newline in a name would start a new sftp command, and "!cmd" runs a
+        # local shell command, so refuse control characters in any argument.
+        if [[ $a == *[[:cntrl:]]* ]]; then
+            print -u2 "$mode: names with control characters (like newlines) aren't supported"; return 1
+        elif [[ $a == -n ]]; then dry=1
+        elif [[ $a == (-h|--help) ]]; then _mirror_help; return 0
+        # host: or host:path; 2+ characters before the colon, like scp
+        elif [[ $a =~ '^([A-Za-z][A-Za-z0-9_.@-]+):(.*)$' ]]; then
+            [[ -n $host ]] && { print -u2 "$mode: give one host: at most"; return 2 }
+            host=$match[1] remote=$match[2]
+        else paths+=("$a")
+        fi
+    done
+    [[ -n $remote ]] && explicit=1
+    [[ $remote == \~ || $remote == \~/* ]] && remote=${${remote#\~}#/}   # sftp starts in home
+    [[ -n $explicit && -z $remote ]] && remote=.
+    if [[ $mode == pull && -n $explicit ]]; then
+        (( $#paths <= 1 )) || { print -u2 "pull host:path takes at most one local folder"; return 2 }
+    elif (( ! $#paths )); then
+        print -u2 "usage: $mode <path>... [host:]   ($mode -h for examples)"; return 2
+    fi
+    host=${host:-$MIRROR_HOST}
+    [[ -z $host ]] && { print -u2 "$mode: no host. Name one ($mode file <host>:) or set a default: set-env MIRROR_HOST <host>"; return 2 }
+    # Must look like a host: one starting with - would be read as an sftp option.
+    [[ $host =~ '^[A-Za-z][A-Za-z0-9_.@-]*$' ]] || { print -ru2 -- "$mode: MIRROR_HOST isn't a host name: $host"; return 2 }
+    for a in $paths; do
+        [[ $a == *\\* ]] && { print -ru2 -- "$mode: names with a backslash aren't supported: $a"; return 1 }
+        [[ $mode == pull || -e $a || -L $a ]] || { print -ru2 -- "push: not found: $a"; return 1 }
+    done
+
+    if [[ $mode == push ]]; then
+        for a in $paths; do
+            a=${${a:a}%/}
+            if [[ -n $explicit ]]; then
+                if [[ $remote == . || $remote == */ ]] || (( $#paths > 1 )); then
+                    dir=${remote%/}; dir=${dir:-/}; dest=$dir
+                else _mirror_parent $remote; dir=$REPLY; dest=$remote; fi
+            elif [[ $a == $HOME ]]; then print -u2 "push: won't copy your whole home folder"; return 1
+            elif [[ $a == $HOME/* ]]; then _mirror_parent ${a#$HOME/}; dir=$REPLY; dest=$dir
+            else dir=inbox; dest=inbox
+            fi
+            if [[ $dest == /* ]]; then shown=$dest; elif [[ $dest == . ]]; then shown='~'; else shown="~/$dest"; fi
+            print -r -- "push ${a/#$HOME/~} -> $host:$shown"
+            _mirror_mkdirs $dir
+            _mirror_q $a; qa=$REPLY; _mirror_q $dest
+            batch+=("@put -R $qa $REPLY")
+        done
+    else
+        if [[ -n $explicit ]]; then
+            pairs=($remote ${${paths[1]:-.}:a})
+        else
+            for a in $paths; do
+                a=${${a:a}%/}
+                if [[ $a == $HOME ]]; then print -u2 "pull: won't copy your whole home folder"; return 1
+                elif [[ $a == $HOME/* ]]; then pairs+=(${a#$HOME/} ${a:h})
+                else pairs+=(inbox/${a:t} ${a:h})
+                fi
+            done
+        fi
+        for from to in $pairs; do
+            print -r -- "pull $host:$from -> ${to/#$HOME/~}"
+            [[ -z $dry ]] && mkdir -p -- $to
+            _mirror_q $from 1; qa=$REPLY; _mirror_q $to
+            batch+=("@get -R $qa $REPLY")
+        done
+    fi
+
+    if [[ -n $dry ]]; then print -rl -- "  sftp $host> "$^batch; return 0; fi
+    # BatchMode=no before -b keeps password/passphrase prompts working; grep
+    # drops the harmless errors from mkdir on folders that already exist.
+    { sftp -o BatchMode=no -b =(print -rl -- $batch) $host 2>&1 1>&3 3>&- |
+        command grep -v '^remote mkdir "' >&2; code=$pipestatus[1] } 3>&1
+    (( code )) && print -u2 "$mode failed (sftp exit $code)"
+    return $code
+}
+# `function name` form: a plain `pull()` would trip over the alias on re-source.
+function push { _mirror push "$@" }
+function pull { _mirror pull "$@" }
+alias pull='noglob pull'   # leave * and ? in pull paths for the remote side
 
 # c: copy the absolute path of a file/dir (or cwd if no arg) to the clipboard.
 # Mirrors the Windows `c` alias (cpath). Uses wl-copy (Wayland), then xclip/xsel (X11).

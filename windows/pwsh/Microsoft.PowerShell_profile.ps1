@@ -1,4 +1,4 @@
-function nvmpv { nvim C:\Users\you\AppData\Roaming\mpv\mpv.conf }
+function nvmpv { nvim $env:APPDATA\mpv\mpv.conf }
 function nvloc { nvim (Join-Path (Split-Path $PROFILE -Parent) 'local.ps1') }
 
 function Invoke-TabCycle {
@@ -101,11 +101,11 @@ function y($in){
     yt-dlp $in
 }
 function resume {
-    cd C:\Users\you\dev\resume
+    cd $HOME\dev\resume
     nvim Sam_Beebe_Resume.md
 }
 function notes {
-    cd C:\Users\you\notes
+    cd $HOME\notes
     nvim notes.txt
 }
 
@@ -194,9 +194,6 @@ Set-Alias nuke "C:\Program Files\Nuke15.2v5\Nuke15.2.exe"
 
 
 
-function nn {
-	nkk && nki && nkl
-}
 # Add to your PowerShell profile ($PROFILE)
 function Stop-NukeSessions {
     [CmdletBinding(SupportsShouldProcess)]
@@ -231,15 +228,6 @@ function Stop-NukeSessions {
 # Handy alias: run `nuke-kill` to terminate all Nuke sessions
 Set-Alias nkk Stop-NukeSessions
 
-function nkt { 	& "C:\Program Files\Nuke15.2v5\Nuke15.2.exe" "C:\Users\you\work\templates\TEMP_0000_int_postvis_v0000.nk"
-}
-
-function nki {
-	& C:\Users\you\work\scripts\nuke\install-nuke-pipeline.bat 
-}
-function nkl {
-	& "C:\Program Files\Nuke15.2v5\Nuke15.2.exe" "C:\Users\you\work\Z\Projects\Project\Shots\SHOT\0010\postvis\nuke\SHOT_0010_postvis_int_v0001.nk"
-}
 function runc {
     param(
         [int]$n,
@@ -287,7 +275,7 @@ function cd {
 # execute Unreal .py remotely
 function ru {
     param([string]$script)
-    python C:\Users\you\scripts\remote-unreal.py $script
+    python $HOME\scripts\remote-unreal.py $script
 }
 
 #https://medium.com/@reallydontaskmetosignin/the-single-most-important-powershell-command-that-you-will-ever-learn-407daab0a18d
@@ -640,8 +628,8 @@ function fnv {
 }
 
 function nvcon() {
-    cd "C:\Users\you\AppData\Local\nvim"
-    nvim "C:\Users\you\AppData\Local\nvim\init.lua"
+    cd "$env:LOCALAPPDATA\nvim"
+    nvim "$env:LOCALAPPDATA\nvim\init.lua"
 }
 function nvpro() {nvim $profile}
 function get-env {
@@ -689,114 +677,199 @@ function list-env {
         }
 }
 
-function Get-RemoteCopyTarget {
-    $user = $env:REMOTE_COPY_USER
-    $sshHost = $env:REMOTE_COPY_HOST
+# ---- push / pull: copy to the same place on another machine ---------------
+# A path under your home folder maps to the same path under the other machine's
+# home: C:\Users\you\dev\x here is ~/dev/x there. Hosts are the aliases in
+# ~\.ssh\hosts.conf (machine-local, never in the repo). With no host: argument the
+# default is $env:MIRROR_HOST (set-env MIRROR_HOST <host>).
+#   push <path>... [host:]          here -> same path on host
+#   pull <path>... [host:]          host -> same path here ('renders/*.exr' works)
+#   push <path>... host:<remote>    explicit destination (ending in / = folder)
+#   pull host:<remote> [<folder>]   explicit source, into . by default
+#   -n                              show the sftp commands, copy nothing
+#   -h                              examples
+# Paths outside home have no mirror: they go to (and come from) ~/inbox there.
+# Uses sftp rather than scp: one connection, creates missing folders, and works
+# the same whatever OS or shell the other machine runs.
+function Show-MirrorHelp {
+    $h = if ($env:MIRROR_HOST) { $env:MIRROR_HOST } else { 'myhost' }
+    $default = if ($env:MIRROR_HOST) { "$h (MIRROR_HOST)" } else { "none set; examples use $h (set-env MIRROR_HOST $h)" }
+    @"
+push / pull: copy to the same place on another machine
+Default host: $default. Hosts are the aliases in ~\.ssh\hosts.conf.
+The part of the path after your home folder stays the same: $HOME\X here is ~/X there.
+Existing files are overwritten. Examples, run from $HOME\dev\proj:
 
-    if ([string]::IsNullOrWhiteSpace($user)) {
-        throw "Missing env var REMOTE_COPY_USER. Example: set-env REMOTE_COPY_USER username"
-    }
+Send
+  push out.mp4                   -> $h ~/dev/proj/out.mp4
+  push renders                   whole folder -> $h ~/dev/proj/renders/
+  push a.txt b.txt renders       several at once, same rule for each
+  push *.exr                     wildcard, expanded here
+  push $HOME\notes.md   full paths work too -> $h ~/notes.md
+  push D:\temp\clip.mov          outside home -> $h ~/inbox/clip.mov
 
-    if ([string]::IsNullOrWhiteSpace($sshHost)) {
-        throw "Missing env var REMOTE_COPY_HOST. Example: set-env REMOTE_COPY_HOST remote-host"
-    }
+Get back
+  pull out.mp4                   $h ~/dev/proj/out.mp4 -> .\out.mp4
+  pull renders                   whole folder back
+  pull renders/*.exr             wildcard, matched on $h
+  pull D:\temp\clip.mov          $h ~/inbox/clip.mov -> D:\temp
 
-    if ($user -notmatch '^[A-Za-z0-9._-]+$') {
-        throw "Unsafe SSH user in REMOTE_COPY_USER: $user"
-    }
+Exact location on the other side
+  push out.mp4 ${h}:/tmp/               into /tmp/ (trailing / = folder)
+  push out.mp4 ${h}:~/Videos/final.mp4  different folder and name
+  pull ${h}:~/Downloads/clip.mp4        anything there -> current folder
+  pull ${h}:/etc/fstab $HOME\Desktop   -> a folder you choose
 
-    if ($sshHost -notmatch '^[A-Za-z0-9._:-]+$') {
-        throw "Unsafe SSH host in REMOTE_COPY_HOST: $sshHost"
-    }
-
-    "$user@$sshHost"
+Other
+  push -n renders                dry run: show what would happen, copy nothing
+  push out.mp4 otherhost:        another host from hosts.conf
+  ssh $h / sftp $h / scp out.mp4 ${h}:   plain ssh tools use the same aliases
+"@
 }
 
-function ConvertTo-RemoteCopyPath {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$OriginalPath,
+function Get-MirrorPath([string]$Path) {
+    # Home-relative path with / separators, '' for home itself, $null outside it.
+    $homeDir = [IO.Path]::TrimEndingDirectorySeparator($HOME)
+    $full = [IO.Path]::TrimEndingDirectorySeparator($Path)
+    if ($full -eq $homeDir) { return '' }
+    if (-not $full.StartsWith("$homeDir\", 'OrdinalIgnoreCase')) { return $null }
+    # Windows ignores case and Linux doesn't, so use the on-disk spelling of each
+    # part that exists: after `cd dev\Proj` a push still lands in dev/proj there.
+    $opts = [IO.EnumerationOptions]@{ MatchCasing = 'CaseInsensitive'; AttributesToSkip = 0 }
+    $dir = $homeDir
+    $parts = foreach ($seg in $full.Substring($homeDir.Length + 1).Split('\')) {
+        $hit = if ($dir -and $seg -notmatch '[*?]' -and [IO.Directory]::Exists($dir)) {
+            [IO.Directory]::EnumerateFileSystemEntries($dir, $seg, $opts) | Select-Object -First 1
+        }
+        if ($hit) { $dir = $hit; Split-Path $hit -Leaf } else { $dir = $null; $seg }
+    }
+    $parts -join '/'
+}
 
-        [Parameter(Mandatory = $true)]
-        [string]$ResolvedPath
-    )
+function ConvertTo-SftpArg([string]$Path, [switch]$Glob) {
+    # Inside "..." sftp treats nothing as a wildcard; -Glob leaves * and ? outside.
+    $q = $Path.Replace('"', '\"')
+    if ($Glob) { $q = $q.Replace('*', '"*"').Replace('?', '"?"') }
+    "`"$q`""
+}
 
-    $remoteRoot = if ($env:REMOTE_COPY_ROOT) { $env:REMOTE_COPY_ROOT.TrimEnd('/') } else { "~" }
-    if ($remoteRoot -notmatch '^(~|/[A-Za-z0-9_./-]+)$' -or $remoteRoot -match '(^|/)\.\.(/|$)') {
-        throw "Unsafe remote root in REMOTE_COPY_ROOT: $remoteRoot"
+function Invoke-Mirror {
+    param([string]$Mode, [string[]]$Items, [switch]$DryRun)
+
+    $hostName = $null; $remote = ''; $paths = @()
+    $noCtl = "${Mode}: names with control characters (like newlines) aren't supported"
+    if ($Items -match '[\x00-\x1f\x7f]') { Write-Host $noCtl -ForegroundColor Red; return }
+    foreach ($a in $Items) {
+        # host: or host:path; 2+ characters before the colon, so C:\x stays a path
+        if ($a -match '^([A-Za-z][\w.@-]+):(.*)$') {
+            if ($hostName) { Write-Host "${Mode}: give one host: at most" -ForegroundColor Red; return }
+            $hostName = $Matches[1]; $remote = $Matches[2] -replace '\\', '/'
+        } else { $paths += $a }
+    }
+    $explicit = $remote -ne ''
+    if ($remote -match '^~(/|$)') { $remote = $remote.Substring(1).TrimStart('/') }   # sftp starts in home
+    if ($explicit -and -not $remote) { $remote = '.' }
+    if ($Mode -eq 'pull' -and $explicit) {
+        if ($paths.Count -gt 1) { Write-Host "pull host:path takes at most one local folder" -ForegroundColor Red; return }
+    } elseif (-not $paths) { Write-Host "usage: $Mode <path>... [host:]   ($Mode -h for examples)" -ForegroundColor Red; return }
+    if (-not $hostName) {
+        $hostName = $env:MIRROR_HOST
+        # Must look like a host: one starting with - would be read as an sftp option.
+        if ($hostName -and $hostName -notmatch '^[A-Za-z][\w.@-]*$') { Write-Host "${Mode}: MIRROR_HOST isn't a host name: $hostName" -ForegroundColor Red; return }
+    }
+    if (-not $hostName) { Write-Host "${Mode}: no host. Name one ($Mode file <host>:) or set a default: set-env MIRROR_HOST <host>" -ForegroundColor Red; return }
+
+    $homeSlash = $HOME -replace '\\', '/'
+    $batch = [Collections.Generic.List[string]]::new()
+    $batch.Add('@progress')
+    $made = @{}
+    function Add-RemoteDir([string]$Dir) {
+        # sftp's mkdir makes one level, so create each; existing ones just fail quietly.
+        if ($Dir -in '', '.', '/') { return }
+        $segs = @($Dir.Split('/') | Where-Object { $_ })
+        $lead = if ($Dir.StartsWith('/')) { '/' } else { '' }
+        for ($i = 0; $i -lt $segs.Count; $i++) {
+            $d = $lead + ($segs[0..$i] -join '/')
+            if (-not $made.ContainsKey($d)) { $made[$d] = 1; $batch.Add("-@mkdir $(ConvertTo-SftpArg $d)") }
+        }
+    }
+    function Get-RemoteParent([string]$P) {
+        $i = $P.LastIndexOf('/')
+        if ($i -lt 0) { '.' } elseif ($i -eq 0) { '/' } else { $P.Substring(0, $i) }
     }
 
-    $relativePath = $null
-    if (-not [System.IO.Path]::IsPathFullyQualified($OriginalPath)) {
-        $relativePath = $OriginalPath
+    if ($Mode -eq 'push') {
+        $sources = foreach ($p in $paths) {
+            $found = if (Test-Path -LiteralPath $p) { Get-Item -LiteralPath $p -Force }
+                     elseif ($p -match '[*?]') { Get-Item -Path $p -ErrorAction SilentlyContinue }
+            if (-not $found) { Write-Host "push: not found: $p" -ForegroundColor Red; return }
+            $found.FullName
+        }
+        foreach ($src in $sources) {
+            $rel = Get-MirrorPath $src
+            $local = if ($rel) { "$homeSlash/$rel" } else { $src -replace '\\', '/' }
+            if ($explicit) {
+                if ($remote -eq '.' -or $remote.EndsWith('/') -or @($sources).Count -gt 1) {
+                    $dir = $remote.TrimEnd('/'); if (-not $dir) { $dir = '/' }; $dest = $dir
+                } else { $dir = Get-RemoteParent $remote; $dest = $remote }
+            } elseif ($rel -eq '') { Write-Host "push: won't copy your whole home folder" -ForegroundColor Red; return }
+            elseif ($null -eq $rel) { $dir = 'inbox'; $dest = $dir }
+            else { $dir = Get-RemoteParent $rel; $dest = $dir }
+            $shown = if ($dest -match '^/') { $dest } elseif ($dest -eq '.') { '~' } else { "~/$dest" }
+            Write-Host "push $src -> ${hostName}:$shown" -ForegroundColor DarkGray
+            Add-RemoteDir $dir
+            $batch.Add("@put -R $(ConvertTo-SftpArg $local) $(ConvertTo-SftpArg $dest)")
+        }
     } else {
-        $userHomePath = (Resolve-Path -LiteralPath $env:USERPROFILE).Path.TrimEnd('\', '/')
-        if ($ResolvedPath.StartsWith($userHomePath, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $relativePath = $ResolvedPath.Substring($userHomePath.Length).TrimStart('\', '/')
+        $jobs = [Collections.Generic.List[object]]::new()
+        if ($explicit) {
+            $to = if ($paths) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($paths[0]) } else { $PWD.ProviderPath }
+            $jobs.Add(@($remote, $to))
+        } else {
+            foreach ($p in $paths) {
+                $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p))
+                $rel = Get-MirrorPath $full
+                if ($rel -eq '') { Write-Host "pull: won't copy your whole home folder" -ForegroundColor Red; return }
+                $from = if ($null -eq $rel) { "inbox/$(Split-Path $full -Leaf)" } else { $rel }
+                $jobs.Add(@($from, (Split-Path $full -Parent)))
+            }
+        }
+        foreach ($job in $jobs) {
+            $from, $to = $job
+            Write-Host "pull ${hostName}:$from -> $to" -ForegroundColor DarkGray
+            if (-not $DryRun) { New-Item -ItemType Directory -Path $to -Force | Out-Null }
+            $batch.Add("@get -R $(ConvertTo-SftpArg $from -Glob) $(ConvertTo-SftpArg ($to -replace '\\', '/'))")
         }
     }
 
-    if ([string]::IsNullOrWhiteSpace($relativePath)) {
-        $relativePath = Split-Path -Leaf $ResolvedPath
+    # A newline in a name would start a new sftp command, and "!cmd" runs a local
+    # shell command. Arguments are checked up front; this catches names a wildcard found.
+    if ($batch -match '[\x00-\x1f\x7f]') { Write-Host $noCtl -ForegroundColor Red; return }
+    if ($DryRun) { $batch | ForEach-Object { "  sftp $hostName> $_" }; return }
+    $batchFile = [IO.Path]::GetTempFileName(); $errFile = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($batchFile, ($batch -join "`n") + "`n")
+        # BatchMode=no before -b keeps password/passphrase prompts working.
+        sftp -o BatchMode=no -b $batchFile $hostName 2> $errFile
+        $code = $LASTEXITCODE
+        Get-Content -LiteralPath $errFile | Where-Object { $_ -notlike 'remote mkdir "*' } | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+        if ($code) { Write-Host "$Mode failed (sftp exit $code)" -ForegroundColor Red }
+    } finally {
+        Remove-Item -LiteralPath $batchFile, $errFile -Force -ErrorAction SilentlyContinue
     }
-
-    $relativePath = $relativePath.TrimStart('.', '\', '/')
-    $remotePath = "$remoteRoot/$($relativePath -replace '\\', '/')"
-    $remotePath = $remotePath -replace '/+', '/'
-    $remotePath = $remotePath -replace '^~/', '~/'
-
-    if ($remotePath -match '[`"$'';&|<>\\\s\r\n]' -or $remotePath -match '(^|/)\.\.(/|$)') {
-        throw "Unsafe remote path derived from local path: $remotePath"
-    }
-
-    $remotePath
 }
 
-function Copy-FileToRemote {
-    param(
-        [Parameter(Mandatory = $true, Position = 0)]
-        [string]$Path,
-
-        [Parameter(Position = 1)]
-        [ValidatePattern('^[A-Za-z0-9_./~:-]+$')]
-        [string]$RemotePath
-    )
-
-    $resolved = Resolve-Path -LiteralPath $Path -ErrorAction SilentlyContinue
-    if (-not $resolved) {
-        Write-Error "Path not found: $Path"
-        return
-    }
-
-    $item = Get-Item -LiteralPath $resolved.Path
-    if ($item.PSIsContainer) {
-        Write-Error "Expected a file, got a directory: $($item.FullName)"
-        return
-    }
-
-    $target = Get-RemoteCopyTarget
-    if ([string]::IsNullOrWhiteSpace($RemotePath)) {
-        $RemotePath = ConvertTo-RemoteCopyPath -OriginalPath $Path -ResolvedPath $item.FullName
-    }
-
-    if ($RemotePath -match '[`"$'';&|<>\\\s\r\n]' -or $RemotePath -match '(^|/)\.\.(/|$)') {
-        throw "Unsafe remote path: $RemotePath"
-    }
-
-    $remoteDir = Split-Path -Parent ($RemotePath -replace '\\', '/')
-    if ([string]::IsNullOrWhiteSpace($remoteDir)) {
-        $remoteDir = "~"
-    }
-
-    ssh $target "mkdir -p $remoteDir"
-    if ($LASTEXITCODE -ne 0) {
-        return
-    }
-
-    scp $item.FullName "${target}:$RemotePath"
+function push {
+    param([Alias('n')][switch]$DryRun, [Alias('h')][switch]$Help, [Parameter(ValueFromRemainingArguments)][string[]]$Items)
+    if ($Help -or $Items -contains '--help') { Show-MirrorHelp; return }
+    Invoke-Mirror push $Items -DryRun:$DryRun
 }
-
-Set-Alias cpremote Copy-FileToRemote
+function pull {
+    param([Alias('n')][switch]$DryRun, [Alias('h')][switch]$Help, [Parameter(ValueFromRemainingArguments)][string[]]$Items)
+    if ($Help -or $Items -contains '--help') { Show-MirrorHelp; return }
+    Invoke-Mirror pull $Items -DryRun:$DryRun
+}
+Set-Alias cpremote push
 
 function Copy-ClipboardToRemote {
     param(
@@ -805,7 +878,9 @@ function Copy-ClipboardToRemote {
         [string]$RemoteDir = "~/fromwindows"
     )
 
-    $target = "you@192.168.1.10"
+    # The default host from push/pull (an alias in ~\.ssh\hosts.conf).
+    $target = $env:MIRROR_HOST
+    if ($target -notmatch '^[A-Za-z][\w.@-]*$') { throw "Set a default host first: set-env MIRROR_HOST <host>" }
     $RemoteDir = $RemoteDir.TrimEnd('/')
     if ($RemoteDir -notmatch '^(~(/[A-Za-z0-9_./-]+)?|/[A-Za-z0-9_./-]+)$' -or $RemoteDir -match '(^|/)\.\.(/|$)') {
         throw "Unsafe remote directory: $RemoteDir"
@@ -848,8 +923,15 @@ function Sync-SquidHttp {
 
         [switch]$Force,
 
-        [string]$BaseUrl = "http://192.168.1.10:8000/"
+        # Default: port 8000 on the default host (MIRROR_HOST), e.g. `serve` in zsh
+        [string]$BaseUrl
     )
+
+    if (-not $BaseUrl) {
+        $Addr = if ($env:MIRROR_HOST) { (ssh -G $env:MIRROR_HOST 2>$null | Select-String '^hostname (\S+)').Matches | ForEach-Object { $_.Groups[1].Value } }
+        if (-not $Addr) { throw "Pass -BaseUrl, or set a default host: set-env MIRROR_HOST <host>" }
+        $BaseUrl = "http://${Addr}:8000/"
+    }
 
     try {
         $targetRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetPath)
@@ -995,7 +1077,7 @@ function sync253 {
         [switch]$SkipExisting
     )
 
-    Sync-SquidHttp -TargetPath $TargetPath -BaseUrl "http://192.168.1.10:8000/" -Force:(!$SkipExisting)
+    Sync-SquidHttp -TargetPath $TargetPath -Force:(!$SkipExisting)
 }
 
 function Apply-ClipboardGitPatch {
@@ -1262,7 +1344,7 @@ Set-Alias c cpath
 
 
 # # Initialize oh-my-posh first and let it define its prompt
-# oh-my-posh init pwsh --config "C:\Users\you\oh-my-posh-main\oh-my-posh-main\themes\spaceship.omp.json" | Invoke-Expression
+# oh-my-posh init pwsh --config "$HOME\oh-my-posh-main\oh-my-posh-main\themes\spaceship.omp.json" | Invoke-Expression
 #
 # # Save the oh-my-posh prompt function before overwriting it
 # $global:OriginalPrompt = $function:prompt

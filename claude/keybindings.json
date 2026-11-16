@@ -1,0 +1,21 @@
+{
+  "$schema": "https://www.schemastore.org/claude-code-keybindings.json",
+  "$docs": "https://code.claude.com/docs/en/keybindings",
+  "bindings": [
+    {
+      "context": "Chat",
+      "bindings": {
+        "ctrl+g": null,
+        "alt+c": "command:copy",
+        "alt+x": "command:cut-prompt"
+      }
+    },
+    {
+      "context": "Scroll",
+      "bindings": {
+        "ctrl+g": "scroll:top",
+        "ctrl+alt+g": "scroll:bottom"
+      }
+    }
+  ]
+}

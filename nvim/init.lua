@@ -787,7 +787,7 @@ vim.api.nvim_create_user_command("F", function()
 end, {})
 
 -- Define a custom command to reload the Neovim configuration
-vim.api.nvim_create_user_command("RC", "source C:/Users/you/AppData/Local/nvim/init.lua", { nargs = 0 })
+vim.api.nvim_create_user_command("RC", "source $MYVIMRC", { nargs = 0 })
 
 vim.opt.relativenumber = true
 -- Create custom command to toggle between relative and absolute line numbers

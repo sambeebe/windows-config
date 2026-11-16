@@ -1,10 +1,12 @@
 /** @jsxImportSource @opentui/solid */
-// hostname: show the machine name at the right of the prompt bar, so it's
-// obvious which computer this opencode is running on.
+// hostname: label the machine at the right of the prompt bar, so it's obvious
+// which computer this opencode is running on.
 //
 // Off unless SHOW_HOSTNAME is truthy (1/true/yes/on) — the same variable the
 // zsh prompt reads. Set it with `set-env SHOW_HOSTNAME 1` (zsh or pwsh) and
-// restart opencode; it's read once at startup.
+// restart opencode; it's read once at startup. Claude Code's status line shows the same (claude/statusline.sh).
+// The working directory needs nothing here: opencode already shows it below
+// the prompt (the home screen's footer, and a session's bar while it's idle).
 
 import type { TuiPlugin } from "@opencode-ai/plugin/tui"
 import { hostname } from "node:os"

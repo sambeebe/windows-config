@@ -6,3 +6,16 @@ opencode/**/*.lock
 opencode/**/package-lock.json
 opencode/**/auth.json
 opencode/**/*.bak.*
+
+# Backstop for claude/ — sync only copies a few hand-written paths, but this repo is public.
+claude/**/.credentials.json
+claude/**/.claude.json
+claude/**/settings.local.json
+claude/**/*.bak.*
+claude/mods/*/.claude-plugin/types/
+claude/**/node_modules/
+
+# Real SSH hosts are machine-local (~/.ssh/hosts.conf) and never committed;
+# only the template ssh/hosts.conf.example belongs here.
+ssh/*
+!ssh/hosts.conf.example

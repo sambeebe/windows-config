@@ -1,0 +1,5 @@
+{
+  "name": "cut-prompt",
+  "version": "0.1.0",
+  "description": "Cut the prompt draft to the system clipboard (alt+x): the box empties, the text is ready to paste anywhere"
+}

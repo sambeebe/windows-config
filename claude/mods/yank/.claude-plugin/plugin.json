@@ -1,0 +1,6 @@
+{
+  "name": "yank",
+  "version": "0.1.0",
+  "description": "Telescope-style picker: fuzzy-find a code block or inline code from Claude's replies and copy it",
+  "types": "./types/index.d.ts"
+}

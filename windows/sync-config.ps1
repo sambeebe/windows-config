@@ -8,7 +8,7 @@
 
     By default shows an interactive menu to pick which sections to sync. Use -All to sync
     everything non-interactively, or pass any combination of -Profile, -Nvim, -WinTerm,
-    -Ahk, -Mpv, -PowerToys, -Opencode to sync specific sections.
+    -Ahk, -Mpv, -PowerToys, -Opencode, -Claude to sync specific sections.
 .EXAMPLE
     .\sync-config.ps1
     .\sync-config.ps1 -All
@@ -23,19 +23,29 @@ param(
     [switch]$Ahk,
     [switch]$Mpv,
     [switch]$PowerToys,
-    [switch]$Opencode
+    [switch]$Opencode,
+    [switch]$Claude
 )
 
 Write-Host "=== Windows Configuration Sync ===" -ForegroundColor Magenta
 # Windows-only config lives next to this script; config shared with Linux
-# (nvim, mpv, opencode) lives at the repo root.
+# (nvim, mpv, opencode, claude) lives at the repo root.
 $ConfigRoot = $PSScriptRoot
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 
+# The repo is public: synced JSON settings get the home folder written as {{HOME}};
+# restore-config.ps1 puts the real path back.
+function Protect-HomePath([string]$Path) {
+    $HomeJson = [regex]::Escape($env:USERPROFILE.Replace('\', '\\'))
+    $Text = [IO.File]::ReadAllText($Path)
+    $New = [regex]::Replace($Text, $HomeJson, '{{HOME}}', 'IgnoreCase')
+    if ($New -ne $Text) { [IO.File]::WriteAllText($Path, $New, (New-Object Text.UTF8Encoding $false)) }
+}
+
 # Decide which sections to run
-$AnySwitch = $All -or $Profile -or $Nvim -or $WinTerm -or $Ahk -or $Mpv -or $PowerToys -or $Opencode
+$AnySwitch = $All -or $Profile -or $Nvim -or $WinTerm -or $Ahk -or $Mpv -or $PowerToys -or $Opencode -or $Claude
 if ($All) {
-    $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoOpencode = $true
+    $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoOpencode = $true; $DoClaude = $true
 } elseif ($AnySwitch) {
     $DoProfile = [bool]$Profile
     $DoNvim = [bool]$Nvim
@@ -44,6 +54,7 @@ if ($All) {
     $DoMpv = [bool]$Mpv
     $DoPowerToys = [bool]$PowerToys
     $DoOpencode = [bool]$Opencode
+    $DoClaude = [bool]$Claude
 } else {
     Write-Host "`nSelect what to sync:" -ForegroundColor Yellow
     Write-Host "  1) PowerShell profile"
@@ -53,6 +64,7 @@ if ($All) {
     Write-Host "  5) mpv config"
     Write-Host "  6) PowerToys settings"
     Write-Host "  7) opencode config (~\.config\opencode)"
+    Write-Host "  8) Claude Code config (~\.claude)"
     Write-Host "  A) All"
     Write-Host "  Q) Quit"
     Write-Host "Enter selection (e.g. '1,3' or 'A'):" -ForegroundColor Cyan -NoNewline
@@ -63,9 +75,9 @@ if ($All) {
         return
     }
 
-    $DoProfile = $false; $DoNvim = $false; $DoWinTerm = $false; $DoAhk = $false; $DoMpv = $false; $DoPowerToys = $false; $DoOpencode = $false
+    $DoProfile = $false; $DoNvim = $false; $DoWinTerm = $false; $DoAhk = $false; $DoMpv = $false; $DoPowerToys = $false; $DoOpencode = $false; $DoClaude = $false
     if ($Choice -eq 'A') {
-        $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoOpencode = $true
+        $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoOpencode = $true; $DoClaude = $true
     } else {
         $Parts = $Choice -split '[,\s]+' | Where-Object { $_ }
         foreach ($P in $Parts) {
@@ -77,12 +89,13 @@ if ($All) {
                 '5' { $DoMpv = $true }
                 '6' { $DoPowerToys = $true }
                 '7' { $DoOpencode = $true }
+                '8' { $DoClaude = $true }
                 default { Write-Host "Ignoring unknown selection: $P" -ForegroundColor Red }
             }
         }
     }
 
-    if (-not ($DoProfile -or $DoNvim -or $DoWinTerm -or $DoAhk -or $DoMpv -or $DoPowerToys -or $DoOpencode)) {
+    if (-not ($DoProfile -or $DoNvim -or $DoWinTerm -or $DoAhk -or $DoMpv -or $DoPowerToys -or $DoOpencode -or $DoClaude)) {
         Write-Host "Nothing selected. Cancelled." -ForegroundColor Yellow
         return
     }
@@ -168,6 +181,7 @@ if ($DoWinTerm) {
     if (Test-Path $WinTermSource) {
         try {
             Copy-Item $WinTermSource $WinTermTarget -Force
+            Protect-HomePath $WinTermTarget
             Write-Host "Windows Terminal settings copied successfully!" -ForegroundColor Green
         } catch {
             Write-Host "Error copying Windows Terminal settings: $($_.Exception.Message)" -ForegroundColor Red
@@ -280,6 +294,7 @@ if ($DoPowerToys) {
                 }
 
                 Copy-Item $File.FullName $TargetPath -Force
+                Protect-HomePath $TargetPath
                 Write-Host "Synced: $RelativePath" -ForegroundColor Green
             }
             Write-Host "PowerToys settings synced successfully!" -ForegroundColor Green
@@ -347,6 +362,80 @@ if ($DoOpencode) {
                 }
             } catch {
                 Write-Host "Error syncing opencode config: $($_.Exception.Message)" -ForegroundColor Red
+            }
+        }
+    }
+}
+
+# 8. Sync Claude Code config
+if ($DoClaude) {
+    Write-Host "`n--- Syncing Claude Code Config ---" -ForegroundColor Yellow
+    # ~/.claude is mostly Claude Code's own state (credentials, history, sessions,
+    # caches), so only these hand-written paths are synced. skills\synced and
+    # skills\.trash belong to the claude.ai skill sync. mods\ holds plugin mods
+    # (loaded via CLAUDE_CODE_PLUGIN_DIRS in settings.json), minus what Claude Code
+    # generates in them on load. claude\global-config.json in the repo is
+    # maintained by hand and left alone (see restore-config.ps1).
+    $ClaudePaths = @('settings.json', 'keybindings.json', 'CLAUDE.md', 'statusline.sh',
+                     'commands', 'agents', 'hooks', 'output-styles', 'skills', 'mods')
+    function Get-ClaudeFiles {
+        param([Parameter(Mandatory=$true)][string]$Root)
+        $Root = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('\', '/')
+        @(foreach ($P in $ClaudePaths) {
+            $Full = Join-Path $Root $P
+            if (Test-Path -LiteralPath $Full -PathType Leaf) { $P }
+            elseif (Test-Path -LiteralPath $Full -PathType Container) {
+                Get-ChildItem -LiteralPath $Full -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($Root.Length + 1) }
+            }
+        }) | Where-Object {
+            $Parts = $_ -split '[\\/]'
+            -not ($Parts[0] -eq 'skills' -and $Parts.Count -gt 2 -and $Parts[1] -in @('synced', '.trash')) -and
+            -not ($Parts[0] -eq 'mods' -and (($Parts -contains 'node_modules') -or
+                  ($Parts.Count -gt 4 -and $Parts[2] -eq '.claude-plugin' -and $Parts[3] -eq 'types') -or
+                  ($Parts.Count -eq 3 -and $Parts[2] -eq 'tsconfig.json'))) -and
+            $Parts[-1] -notlike '*.bak.*'
+        } | Sort-Object
+    }
+
+    # Same layout as on Linux, so the repo copy is shared with linux/sync-config.sh.
+    $SourceDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }
+    $TargetDir = Join-Path $RepoRoot "claude"
+
+    Write-Host "Syncing Claude Code config from: $SourceDir" -ForegroundColor Cyan
+    Write-Host "Syncing to: $TargetDir" -ForegroundColor Cyan
+
+    if (!(Test-Path $SourceDir)) {
+        Write-Host "Warning: Claude Code config not found at $SourceDir" -ForegroundColor Red
+    } else {
+        $Files = @(Get-ClaudeFiles $SourceDir)
+
+        # The repo is public. An env var or key in settings.json with a secret-looking
+        # name and a literal value must never be copied in. Report file:line only.
+        $Secrets = @($Files | Where-Object { $_ -match '\.jsonc?$' } | ForEach-Object {
+            $Rel = $_
+            Select-String -LiteralPath (Join-Path $SourceDir $Rel) -Pattern '"[A-Za-z0-9_]*(api_?key|token|secret|password)"\s*:\s*"[^"]' |
+                ForEach-Object { "  ${Rel}:$($_.LineNumber)" }
+        })
+
+        if ($Secrets.Count -gt 0) {
+            Write-Host "Refusing to sync: these lines look like inline secrets:" -ForegroundColor Red
+            $Secrets | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+        } else {
+            try {
+                # Mirror the synced paths, so files deleted locally disappear from the repo too.
+                foreach ($P in $ClaudePaths) {
+                    $Old = Join-Path $TargetDir $P
+                    if (Test-Path -LiteralPath $Old) { Remove-Item -LiteralPath $Old -Recurse -Force }
+                }
+                foreach ($Rel in $Files) {
+                    $Target = Join-Path $TargetDir $Rel
+                    $TargetParent = Split-Path $Target -Parent
+                    if (!(Test-Path $TargetParent)) { New-Item -ItemType Directory -Path $TargetParent -Force | Out-Null }
+                    Copy-Item -LiteralPath (Join-Path $SourceDir $Rel) $Target -Force
+                    Write-Host "Copying: $Rel" -ForegroundColor Green
+                }
+            } catch {
+                Write-Host "Error syncing Claude Code config: $($_.Exception.Message)" -ForegroundColor Red
             }
         }
     }

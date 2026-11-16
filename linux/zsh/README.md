@@ -87,7 +87,20 @@ These work in zsh, bash, the Python REPL, psql, and anything else using GNU read
 | `get-env NAME` | prints the saved value |
 | `list-env [-r] [text]` | every exported var, sorted; keys/tokens/passwords show as `********` unless `-r`; `text` filters names |
 
-**Hostname in the prompt** — `set-env SHOW_HOSTNAME 1` adds a yellow host pill to the left of the starship prompt (takes effect on the next prompt) and the machine name to the right of opencode's prompt bar (on its next start). `set-env SHOW_HOSTNAME ''` turns it off. Works the same in pwsh for opencode on Windows.
+**push / pull** — copy a file or folder to the *same place* on another machine (same commands in pwsh). A path under your home maps to the same path under the other machine's home, so `~/dev/proj/out.mp4` here is `C:\Users\you\dev\proj\out.mp4` on Windows. Hosts are the aliases in `~/.ssh/hosts.conf`, which is machine-local and never committed, so home and work each keep their own (`restore-config.sh --ssh` creates it from `ssh/hosts.conf.example` if missing). The default host is `$MIRROR_HOST` (`set-env MIRROR_HOST <host>`).
+
+| command | effect |
+| --- | --- |
+| `push <path>... [host:]` | here → same path on host |
+| `pull <path>... [host:]` | host → same path here; `pull renders/*.exr` matches on the remote side |
+| `push <path>... host:<remote>` | explicit destination (ending in `/` = folder) |
+| `pull host:<remote> [<folder>]` | explicit source, into `.` by default |
+| `-n` | show the sftp commands, copy nothing |
+| `-h` | print examples |
+
+Paths outside home have no mirror and go to (and come from) `~/inbox` on the other machine. Transfers use `sftp`, so folders are created as needed and the other machine's OS and shell don't matter.
+
+**Hostname in the prompt** — `set-env SHOW_HOSTNAME 1` adds a yellow host pill to the left of the starship prompt (takes effect on the next prompt) and the machine name to the right of opencode's prompt bar and in Claude Code's status line (on their next start). `set-env SHOW_HOSTNAME ''` turns it off. Works the same in pwsh for opencode and Claude Code on Windows.
 
 **alttab** — Turns GNOME's Alt+Tab window switcher off and on, for when a remote-desktop client (RustDesk) needs the keystroke to reach the *remote* machine instead of being swallowed by the local compositor.
 
@@ -121,6 +134,7 @@ Only the `<Alt>` bindings are stripped, so `Super+Tab` keeps switching windows o
 | `$PROFILE` | `~/.zshrc` (alias `nvzsh`) |
 | `. $PROFILE` | `source ~/.zshrc` (alias `sz`) |
 | `get-env` / `set-env` / `list-env` | same names |
+| `push` / `pull` (`cpremote` = `push`) | same names |
 | PSReadLine prediction | zsh-autosuggestions |
 | `Set-PSReadLineKeyHandler` | `bindkey` |
 | `Push-Location` / `Pop-Location` | auto via `setopt AUTO_PUSHD`; `cd -` cycles |

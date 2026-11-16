@@ -5,7 +5,7 @@
 # Reverse of sync-config.sh: copies config from this repo back out to their live
 # system locations. Mirror of the Windows windows/restore-config.ps1. Linux-only
 # config lives under linux/; config shared with Windows (nvim, mpv, opencode,
-# packages.tsv) lives at the repo root.
+# claude, packages.tsv) lives at the repo root.
 #
 # Existing files are backed up to <file>.bak.YYYYMMDDHHMMSS before being
 # overwritten, unless the content is already identical.
@@ -29,6 +29,8 @@
 #   ./restore-config.sh --mpv
 #   ./restore-config.sh --fonts
 #   ./restore-config.sh --opencode
+#   ./restore-config.sh --claude
+#   ./restore-config.sh --ssh
 #   ./restore-config.sh --zsh --no-install   # copy config only, skip installs
 #   ./restore-config.sh --all --headless     # SSH-only box: skip desktop tools and fonts
 #
@@ -469,8 +471,116 @@ restore_opencode() {
     have opencode || say "$C_YELLOW" "  opencode is not installed — run --packages"
 }
 
+# ---- section: Claude Code (shared with Windows) ---------------------
+CLAUDE_LIVE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+CLAUDE_REPO="$REPO_ROOT/claude"
+# Claude Code keeps UI state and MCP servers in .claude.json, which sits next to
+# ~/.claude (or inside CLAUDE_CONFIG_DIR) and is mostly its own runtime state.
+# claude/global-config.json lists only the keys to merge into it.
+CLAUDE_GLOBAL="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+
+# Merge key by key; MCP servers by name, so machine-only servers stay. The same
+# script runs on Windows (argv win=1 wraps npx in cmd /c there).
+read -r -d '' CLAUDE_MERGE_JS <<'EOF'
+const fs = require('fs');
+const [src, dst, win] = process.argv.slice(1);
+const want = JSON.parse(fs.readFileSync(src, 'utf8'));
+const live = fs.existsSync(dst) ? JSON.parse(fs.readFileSync(dst, 'utf8')) : {};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const changed = [];
+for (const [key, value] of Object.entries(want)) {
+  if (key === 'mcpServers') {
+    live.mcpServers = live.mcpServers || {};
+    for (let [name, server] of Object.entries(value)) {
+      if (win === '1' && server.command === 'npx')
+        server = { ...server, command: 'cmd', args: ['/c', 'npx', ...(server.args || [])] };
+      if (!same(live.mcpServers[name], server)) { live.mcpServers[name] = server; changed.push('mcpServers.' + name); }
+    }
+  } else if (!same(live[key], value)) { live[key] = value; changed.push(key); }
+}
+if (changed.length && fs.existsSync(dst)) {
+  const d = new Date(), p = (n) => String(n).padStart(2, '0');
+  const stamp = d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  fs.copyFileSync(dst, dst + '.bak.' + stamp);
+  console.log('backup ' + dst + '.bak.' + stamp);
+}
+if (changed.length) fs.writeFileSync(dst, JSON.stringify(live, null, 2));
+for (const c of changed) console.log('merged ' + c);
+EOF
+
+restore_claude() {
+    say "$C_YELLOW" $'\n--- Restoring Claude Code config ---'
+    if [[ ! -d "$CLAUDE_REPO" ]]; then
+        say "$C_RED" "  warning: not in repo: claude/"
+        return
+    fi
+    # Files only present locally are left alone; restore never deletes.
+    local f
+    while IFS= read -r f; do
+        copy_out "$CLAUDE_REPO/$f" "$CLAUDE_LIVE/$f"
+    done < <(cd "$CLAUDE_REPO" && find . -type f ! -name '*.bak.*' ! -path ./global-config.json \
+                 | sed 's|^\./||' | sort)
+
+    if [[ -f "$CLAUDE_REPO/global-config.json" ]]; then
+        if ! have node; then
+            say "$C_YELLOW" "  skipped: global-config.json (needs node — run --packages)"
+        else
+            local out line backup
+            if ! out="$(node -e "$CLAUDE_MERGE_JS" "$CLAUDE_REPO/global-config.json" "$CLAUDE_GLOBAL" 0 2>&1)"; then
+                say "$C_RED" "  failed: global-config.json — $out"
+            elif [[ -z "$out" ]]; then
+                say "$C_CYAN" "  unchanged: ${CLAUDE_GLOBAL/#$HOME/\~}"
+            else
+                while IFS= read -r line; do
+                    case "$line" in
+                        backup\ *) backup="${line#backup }"
+                                   say "$C_YELLOW" "  backed up: ${CLAUDE_GLOBAL/#$HOME/\~} -> ${backup/#$HOME/\~}" ;;
+                        *)         say "$C_GREEN"  "  merged: ${line#merged } -> ${CLAUDE_GLOBAL/#$HOME/\~}" ;;
+                    esac
+                done <<< "$out"
+            fi
+        fi
+    fi
+
+    have claude || say "$C_YELLOW" "  Claude Code is not installed — run --packages"
+}
+
+# ---- section: ssh (same as Windows) ---------------------------------
+# ~/.ssh/hosts.conf holds the host aliases push/pull use. It's machine-local
+# and never in the repo (each site has its own hosts); restore only creates
+# it from the template when it's missing. ~/.ssh/config only gains an
+# Include line, so entries already in it keep working.
+restore_ssh() {
+    say "$C_YELLOW" $'\n--- SSH setup ---'
+    local cfg="$HOME/.ssh/config" hosts="$HOME/.ssh/hosts.conf" old="" backup
+    [[ -d "$HOME/.ssh" ]] || mkdir -m 700 "$HOME/.ssh"
+    if [[ -e "$hosts" ]]; then
+        say "$C_CYAN" "  kept: ~/.ssh/hosts.conf (machine-local, never overwritten)"
+    elif [[ -f "$REPO_ROOT/ssh/hosts.conf.example" ]]; then
+        cp "$REPO_ROOT/ssh/hosts.conf.example" "$hosts"
+        say "$C_GREEN" "  created: ~/.ssh/hosts.conf from the template. Add your hosts to it"
+    else
+        say "$C_RED" "  warning: not in repo: ssh/hosts.conf.example"
+    fi
+    if [[ -f "$cfg" ]] && grep -qE '^[[:space:]]*Include[[:space:]]+(~/\.ssh/)?hosts\.conf[[:space:]]*$' "$cfg"; then
+        say "$C_CYAN" "  unchanged: ~/.ssh/config (already includes hosts.conf)"
+    else
+        if [[ -f "$cfg" ]]; then
+            backup="$cfg.bak.$(date +%Y%m%d%H%M%S)"
+            cp -f "$cfg" "$backup"
+            say "$C_YELLOW" "  backed up: ~/.ssh/config -> ${backup/#$HOME/\~}"
+            old="$(cat "$cfg")"
+        fi
+        # At the top, so the aliases apply everywhere and win over later entries.
+        printf 'Include hosts.conf\n\n%s\n' "$old" > "$cfg"
+        chmod 600 "$cfg"
+        say "$C_GREEN" "  added: Include hosts.conf at the top of ~/.ssh/config"
+    fi
+    [[ -n "${MIRROR_HOST:-}" ]] || say "$C_CYAN" "  set the default host for push/pull: set-env MIRROR_HOST <host>"
+}
+
 # ---- argument / menu handling --------------------------------------
-SECTIONS=(packages zsh wezterm nvim mpv fonts opencode)
+SECTIONS=(packages zsh wezterm nvim mpv fonts opencode claude ssh)
 declare -A DO=()
 ANY_FLAG=false
 NO_INSTALL=false
@@ -480,7 +590,7 @@ HEADLESS=false
 for arg in "$@"; do
     case "$arg" in
         --all) for s in "${SECTIONS[@]}"; do DO[$s]=true; done; ANY_FLAG=true ;;
-        --packages|--zsh|--wezterm|--nvim|--mpv|--fonts|--opencode)
+        --packages|--zsh|--wezterm|--nvim|--mpv|--fonts|--opencode|--claude|--ssh)
             DO[${arg#--}]=true; ANY_FLAG=true ;;
         # Modifier, not a section — on its own it still shows the menu.
         # Skips the sections whose job is installing software.
@@ -509,6 +619,8 @@ if ! $ANY_FLAG; then
     echo "  5) mpv config"
     echo "  6) Fonts (CaskaydiaMono Nerd Font)"
     echo "  7) opencode config (~/.config/opencode)"
+    echo "  8) Claude Code config (~/.claude)"
+    echo "  9) SSH setup (Include ~/.ssh/hosts.conf in ~/.ssh/config; template if missing)"
     echo "  A) All"
     echo "  Q) Quit"
     printf '%sEnter selection (e.g. '\''1,2'\'' or '\''A'\''): %s' "$C_CYAN" "$C_RESET"
@@ -521,7 +633,7 @@ if ! $ANY_FLAG; then
         *)
             IFS=',' read -ra parts <<< "$choice"
             for p in "${parts[@]}"; do
-                if [[ "$p" =~ ^[1-7]$ ]]; then
+                if [[ "$p" =~ ^[1-9]$ ]]; then
                     DO[${SECTIONS[p-1]}]=true
                 else
                     say "$C_RED" "Ignoring unknown selection: $p"
