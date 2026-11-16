@@ -8,7 +8,7 @@
 
     By default shows an interactive menu to pick which sections to restore. Use -All to
     restore everything non-interactively, or pass any combination of -Profile, -Nvim,
-    -WinTerm, -Ahk, -Mpv, -PowerToys, -Installs, -Tweaks, -Opencode, -Claude, -Ssh to restore specific sections.
+    -WinTerm, -Ahk, -Mpv, -PowerToys, -Installs, -Tweaks, -Opencode, -Claude, -Ssh, -AgentSession, -DefaultApps to restore specific sections.
 .EXAMPLE
     .\restore-config.ps1
     .\restore-config.ps1 -All
@@ -31,7 +31,9 @@ param(
     [switch]$Tweaks,
     [switch]$Opencode,
     [switch]$Claude,
-    [switch]$Ssh
+    [switch]$Ssh,
+    [switch]$AgentSession,
+    [switch]$DefaultApps
 )
 
 Write-Host "=== Windows Configuration Restore ===" -ForegroundColor Magenta
@@ -162,10 +164,10 @@ function Restore-HomePath([string]$Path) {
 }
 
 # Decide which sections to run
-$AnySwitch = $All -or $Profile -or $Nvim -or $WinTerm -or $Ahk -or $Mpv -or $PowerToys -or $Installs -or $Fonts -or $Ffmpeg -or $PowerToysInstall -or $Tweaks -or $Opencode -or $Claude -or $Ssh
+$AnySwitch = $All -or $Profile -or $Nvim -or $WinTerm -or $Ahk -or $Mpv -or $PowerToys -or $Installs -or $Fonts -or $Ffmpeg -or $PowerToysInstall -or $Tweaks -or $Opencode -or $Claude -or $Ssh -or $AgentSession -or $DefaultApps
 if ($All) {
     # -All intentionally excludes PowerToysInstall (heavy update); pass it explicitly when wanted.
-    $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoInstalls = $true; $DoFonts = $true; $DoFfmpeg = $true; $DoPowerToysInstall = $false; $DoTweaks = $true; $DoOpencode = $true; $DoClaude = $true; $DoSsh = $true
+    $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoInstalls = $true; $DoFonts = $true; $DoFfmpeg = $true; $DoPowerToysInstall = $false; $DoTweaks = $true; $DoOpencode = $true; $DoClaude = $true; $DoSsh = $true; $DoAgentSession = $true; $DoDefaultApps = $true
 } elseif ($AnySwitch) {
     $DoProfile = [bool]$Profile
     $DoNvim = [bool]$Nvim
@@ -181,6 +183,8 @@ if ($All) {
     $DoOpencode = [bool]$Opencode
     $DoClaude = [bool]$Claude
     $DoSsh = [bool]$Ssh
+    $DoAgentSession = [bool]$AgentSession
+    $DoDefaultApps = [bool]$DefaultApps
 } else {
     Write-Host "`nSelect what to restore:" -ForegroundColor Yellow
     Write-Host "  1) PowerShell profile"
@@ -197,6 +201,8 @@ if ($All) {
     Write-Host " 12) opencode config (~\.config\opencode)"
     Write-Host " 13) Claude Code config (~\.claude)"
     Write-Host " 14) SSH setup (Include ~\.ssh\hosts.conf in ~\.ssh\config; template if missing)"
+    Write-Host " 15) agent-session (clone to ~\dev, build with cargo)"
+    Write-Host " 16) Default apps: mpv for videos (one click in Settings)"
     Write-Host "  A) All (excludes PowerToys install)"
     Write-Host "  Q) Quit"
     Write-Host "Enter selection (e.g. '1,3' or 'A'):" -ForegroundColor Cyan -NoNewline
@@ -207,9 +213,9 @@ if ($All) {
         return
     }
 
-    $DoProfile = $false; $DoNvim = $false; $DoWinTerm = $false; $DoAhk = $false; $DoMpv = $false; $DoPowerToys = $false; $DoInstalls = $false; $DoFonts = $false; $DoFfmpeg = $false; $DoPowerToysInstall = $false; $DoTweaks = $false; $DoOpencode = $false; $DoClaude = $false; $DoSsh = $false
+    $DoProfile = $false; $DoNvim = $false; $DoWinTerm = $false; $DoAhk = $false; $DoMpv = $false; $DoPowerToys = $false; $DoInstalls = $false; $DoFonts = $false; $DoFfmpeg = $false; $DoPowerToysInstall = $false; $DoTweaks = $false; $DoOpencode = $false; $DoClaude = $false; $DoSsh = $false; $DoAgentSession = $false; $DoDefaultApps = $false
     if ($Choice -eq 'A') {
-        $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoInstalls = $true; $DoFonts = $true; $DoFfmpeg = $true; $DoTweaks = $true; $DoOpencode = $true; $DoClaude = $true; $DoSsh = $true
+        $DoProfile = $true; $DoNvim = $true; $DoWinTerm = $true; $DoAhk = $true; $DoMpv = $true; $DoPowerToys = $true; $DoInstalls = $true; $DoFonts = $true; $DoFfmpeg = $true; $DoTweaks = $true; $DoOpencode = $true; $DoClaude = $true; $DoSsh = $true; $DoAgentSession = $true; $DoDefaultApps = $true
     } else {
         $Parts = $Choice -split '[,\s]+' | Where-Object { $_ }
         foreach ($P in $Parts) {
@@ -228,12 +234,14 @@ if ($All) {
                 '12' { $DoOpencode = $true }
                 '13' { $DoClaude = $true }
                 '14' { $DoSsh = $true }
+                '15' { $DoAgentSession = $true }
+                '16' { $DoDefaultApps = $true }
                 default { Write-Host "Ignoring unknown selection: $P" -ForegroundColor Red }
             }
         }
     }
 
-    if (-not ($DoProfile -or $DoNvim -or $DoWinTerm -or $DoAhk -or $DoMpv -or $DoPowerToys -or $DoInstalls -or $DoFonts -or $DoFfmpeg -or $DoPowerToysInstall -or $DoTweaks -or $DoOpencode -or $DoClaude -or $DoSsh)) {
+    if (-not ($DoProfile -or $DoNvim -or $DoWinTerm -or $DoAhk -or $DoMpv -or $DoPowerToys -or $DoInstalls -or $DoFonts -or $DoFfmpeg -or $DoPowerToysInstall -or $DoTweaks -or $DoOpencode -or $DoClaude -or $DoSsh -or $DoAgentSession -or $DoDefaultApps)) {
         Write-Host "Nothing selected. Cancelled." -ForegroundColor Yellow
         return
     }
@@ -886,6 +894,106 @@ if ($DoSsh) {
 
     if (-not [Environment]::GetEnvironmentVariable('MIRROR_HOST', 'User')) {
         Write-Host "Set the default host for push/pull: set-env MIRROR_HOST <host>" -ForegroundColor Yellow
+    }
+}
+
+# 15. agent-session: clone (or update) ~\dev\agent-session and build it with cargo
+if ($DoAgentSession) {
+    Write-Host "`n--- agent-session ---" -ForegroundColor Yellow
+    $AsDir = Join-Path $env:USERPROFILE "dev\agent-session"
+    # Pick up tools that -Installs just added to PATH.
+    $env:PATH = @([Environment]::GetEnvironmentVariable('PATH', 'Machine'), [Environment]::GetEnvironmentVariable('PATH', 'User'), $env:PATH) -join ';'
+    $AsMissing = @('git', 'cargo', 'rustup') | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
+    if ($AsMissing) {
+        Write-Host "Skipped: needs $($AsMissing -join ', ') (run -Installs, then a new terminal)" -ForegroundColor Red
+    } else {
+        if (Test-Path (Join-Path $AsDir '.git')) {
+            Write-Host "Updating $AsDir" -ForegroundColor Cyan
+            git -C $AsDir pull --ff-only
+            if ($LASTEXITCODE -ne 0) { Write-Host "  Couldn't fast-forward (local commits?); building what's there." -ForegroundColor Yellow }
+        } else {
+            Write-Host "Cloning into $AsDir" -ForegroundColor Cyan
+            New-Item -ItemType Directory -Path (Split-Path $AsDir -Parent) -Force | Out-Null
+            git clone https://github.com/sambeebe/agent-session $AsDir
+        }
+
+        # SQLite is compiled in, so the build needs a C compiler. Without Visual Studio
+        # Build Tools, use Rust's GNU toolchain with MinGW gcc (agent-session's README).
+        $Vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $HasMsvc = (Test-Path $Vswhere) -and [bool](& $Vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+        $AsToolchain = @()
+        if (-not $HasMsvc) {
+            if (Get-Command gcc -ErrorAction SilentlyContinue) {
+                rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+                $AsToolchain = @('+stable-x86_64-pc-windows-gnu')
+            } else {
+                Write-Host "Can't build: needs gcc (run -Installs) or Visual Studio Build Tools" -ForegroundColor Red
+            }
+        }
+        if (-not (Test-Path (Join-Path $AsDir 'Cargo.toml'))) {
+            Write-Host "Not built: no clone at $AsDir" -ForegroundColor Red
+        } elseif ($HasMsvc -or $AsToolchain) {
+            cargo @AsToolchain install --locked --path $AsDir
+            if ($LASTEXITCODE -eq 0) { Write-Host "agent-session installed (~\.cargo\bin)" -ForegroundColor Green }
+            else { Write-Host "agent-session build failed (cargo exit $LASTEXITCODE)" -ForegroundColor Red }
+        }
+
+        $FzfVersion = "$(fzf --version 2>$null)" -replace ' .*'
+        if (-not $FzfVersion) { Write-Host "agent-session needs fzf 0.58+ at run time (run -Installs)" -ForegroundColor Yellow }
+        elseif ([version]$FzfVersion -lt [version]'0.58') { Write-Host "fzf $FzfVersion is too old for agent-session (needs 0.58+)" -ForegroundColor Yellow }
+    }
+}
+
+# 16. Default apps: mpv for video files (after -Installs, so mpv is there)
+if ($DoDefaultApps) {
+    Write-Host "`n--- Default Apps: mpv for videos ---" -ForegroundColor Yellow
+    $VideoExts = '.mp4', '.mkv', '.mov', '.webm', '.avi', '.m4v', '.wmv', '.flv', '.mpg', '.mpeg', '.ts', '.m2ts', '.3gp', '.ogv'
+    # What each type opens with now (newer builds keep it under UserChoiceLatest).
+    $NotMpv = @($VideoExts | Where-Object {
+        $Key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$_"
+        $ProgId = (Get-ItemProperty "$Key\UserChoiceLatest\ProgId" -ErrorAction SilentlyContinue).ProgId
+        if (-not $ProgId) { $ProgId = (Get-ItemProperty "$Key\UserChoice" -ErrorAction SilentlyContinue).ProgId }
+        $ProgId -notmatch 'mpv'
+    })
+    $MpvExe = Get-Command mpv.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $NotMpv) {
+        Write-Host "  unchanged: mpv already opens all $($VideoExts.Count) video types" -ForegroundColor DarkGray
+    } elseif (-not $MpvExe) {
+        Write-Host "mpv isn't installed (run -Installs)" -ForegroundColor Red
+    } else {
+        # Windows protects defaults with a hash, so a script can't set them. It can register
+        # mpv for these types and open mpv's Default Apps page, where one click on
+        # "Set default" makes it the default for all of them.
+        $Machine = (Get-ItemProperty 'HKLM:\SOFTWARE\RegisteredApplications' -ErrorAction SilentlyContinue).mpv
+        if ($Machine) {
+            $Page = 'ms-settings:defaultapps?registeredAppMachine=mpv'
+        } else {
+            # Per-user registration. Keys are only created when missing: New-Item -Force on an
+            # existing registry key would replace it, and some of these are shared with other apps.
+            function Confirm-RegKey([string]$Path) { if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null } }
+            $ProgIdKey = 'HKCU:\Software\Classes\mpv.video'
+            Confirm-RegKey "$ProgIdKey\shell\open\command"
+            Confirm-RegKey "$ProgIdKey\DefaultIcon"
+            Set-Item -LiteralPath $ProgIdKey -Value 'Video (mpv)'
+            Set-Item -LiteralPath "$ProgIdKey\shell\open\command" -Value ('"{0}" "%1"' -f $MpvExe.Source)
+            Set-Item -LiteralPath "$ProgIdKey\DefaultIcon" -Value ('"{0}",0' -f $MpvExe.Source)
+            $CapKey = 'HKCU:\Software\mpv\Capabilities'
+            Confirm-RegKey "$CapKey\FileAssociations"
+            Set-ItemProperty -LiteralPath $CapKey -Name ApplicationName -Value 'mpv'
+            Set-ItemProperty -LiteralPath $CapKey -Name ApplicationDescription -Value 'mpv media player'
+            foreach ($Ext in $VideoExts) {
+                Set-ItemProperty -LiteralPath "$CapKey\FileAssociations" -Name $Ext -Value 'mpv.video'
+                Confirm-RegKey "HKCU:\Software\Classes\$Ext\OpenWithProgids"
+                Set-ItemProperty -LiteralPath "HKCU:\Software\Classes\$Ext\OpenWithProgids" -Name 'mpv.video' -Value ''
+            }
+            Confirm-RegKey 'HKCU:\Software\RegisteredApplications'
+            Set-ItemProperty -LiteralPath 'HKCU:\Software\RegisteredApplications' -Name 'mpv' -Value 'Software\mpv\Capabilities'
+            Write-Host "  registered mpv for $($VideoExts.Count) video types (this user)" -ForegroundColor Green
+            $Page = 'ms-settings:defaultapps?registeredAppUser=mpv'
+        }
+        Write-Host "  not mpv yet: $($NotMpv -join ' ')" -ForegroundColor Yellow
+        Write-Host "  Opening mpv's page in Default Apps: click 'Set default' at the top." -ForegroundColor Cyan
+        Start-Process $Page
     }
 }
 

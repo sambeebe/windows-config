@@ -27,6 +27,8 @@ unzip	unzip	-	-	unzip	unzip	-	-
 fontconfig	fc-cache	-	-	fontconfig	fontconfig	-	gui
 fzf	fzf	-	junegunn.fzf	fzf	fzf	-	-
 zoxide	zoxide	-	ajeetdsouza.zoxide	zoxide	zoxide	-	-
+Rust (rustup)	cargo	-	Rustlang.Rustup	-	-	rustup-script	-
+C compiler (gcc)	gcc	-	BrechtSanders.WinLibs.POSIX.UCRT	gcc	gcc	-	-
 Neovim	nvim	0.11.0	Neovim.Neovim	-	-	nvim-release	-
 Node.js (npm)	node,npm	-	OpenJS.NodeJS.LTS	nodejs npm	nodejs npm	-	-
 opencode	opencode	-	SST.opencode	-	-	opencode-script	-

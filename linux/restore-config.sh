@@ -31,6 +31,7 @@
 #   ./restore-config.sh --opencode
 #   ./restore-config.sh --claude
 #   ./restore-config.sh --ssh
+#   ./restore-config.sh --agent-session
 #   ./restore-config.sh --zsh --no-install   # copy config only, skip installs
 #   ./restore-config.sh --all --headless     # SSH-only box: skip desktop tools and fonts
 #
@@ -211,6 +212,14 @@ run_custom_installer() {
         # Official installers; both put the binary under ~ (already on PATH in .zshrc).
         opencode-script) url=https://opencode.ai/install ;;
         claude-script)   url=https://claude.ai/install.sh ;;
+        # rustup needs -y to run unattended; .zshrc already puts ~/.cargo/bin on PATH.
+        rustup-script)
+            if curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path >/dev/null 2>&1; then
+                say "$C_GREEN" "  installed: $name"
+            else
+                say "$C_RED" "  failed: $name (https://sh.rustup.rs)"
+            fi
+            return ;;
         *) say "$C_RED" "  unknown installer '$key' for $name in packages.tsv"; return ;;
     esac
     if curl -fsSL "$url" | bash >/dev/null 2>&1; then
@@ -418,6 +427,19 @@ restore_mpv() {
     copy_out      "$REPO_ROOT/mpv/mpv.conf"   "$XDG_CONFIG/mpv/mpv.conf"
     copy_out      "$REPO_ROOT/mpv/input.conf" "$XDG_CONFIG/mpv/input.conf"
     copy_tree_out "$REPO_ROOT/mpv/scripts"    "$XDG_CONFIG/mpv/scripts"
+    # mpv as the default for every video type its .desktop file lists (desktop only).
+    local desktop types
+    if ! $HEADLESS && have xdg-mime; then
+        desktop="$(ls /usr/share/applications/mpv.desktop "$HOME/.local/share/applications/mpv.desktop" 2>/dev/null | head -1)"
+        if [[ -n "$desktop" ]]; then
+            types="$(grep -m1 '^MimeType=' "$desktop" | cut -d= -f2 | tr ';' '\n' | grep '^video/' | tr '\n' ' ')"
+            # shellcheck disable=SC2086  # one argument per MIME type
+            xdg-mime default mpv.desktop $types
+            say "$C_GREEN" "  default for videos: mpv ($(wc -w <<< "$types") types)"
+        else
+            say "$C_CYAN" "  mpv isn't installed; not made the default for videos"
+        fi
+    fi
 }
 
 # ---- section: fonts (same font as Windows) --------------------------
@@ -579,8 +601,43 @@ restore_ssh() {
     [[ -n "${MIRROR_HOST:-}" ]] || say "$C_CYAN" "  set the default host for push/pull: set-env MIRROR_HOST <host>"
 }
 
+# ---- section: agent-session (same as Windows) ------------------------
+# Clone (or update) ~/dev/agent-session and build it with cargo. Needs git,
+# Rust and a C compiler (SQLite is compiled in), all from packages.tsv.
+AGENT_SESSION_DIR="$HOME/dev/agent-session"
+
+restore_agent_session() {
+    say "$C_YELLOW" $'\n--- agent-session ---'
+    [[ -d "$HOME/.cargo/bin" ]] && PATH="$HOME/.cargo/bin:$PATH"   # rustup may have just installed it
+    local missing=() c fzf_version
+    for c in git cargo cc; do have "$c" || missing+=("$c"); done
+    if (( ${#missing[@]} )); then
+        say "$C_RED" "  skipped: needs ${missing[*]} (run --packages first)"
+        return
+    fi
+    if [[ -d "$AGENT_SESSION_DIR/.git" ]]; then
+        git -C "$AGENT_SESSION_DIR" pull --ff-only -q \
+            || say "$C_YELLOW" "  couldn't fast-forward (local commits?); building what's there"
+    else
+        mkdir -p "$(dirname "$AGENT_SESSION_DIR")"
+        git clone -q https://github.com/sambeebe/agent-session "$AGENT_SESSION_DIR" \
+            || { say "$C_RED" "  clone failed"; return; }
+    fi
+    if cargo install --locked --path "$AGENT_SESSION_DIR"; then
+        say "$C_GREEN" "  installed: agent-session (~/.cargo/bin)"
+    else
+        say "$C_RED" "  build failed"
+    fi
+    fzf_version="$(fzf --version 2>/dev/null | cut -d' ' -f1)"
+    if [[ -z "$fzf_version" ]]; then
+        say "$C_YELLOW" "  agent-session needs fzf 0.58+ at run time (run --packages)"
+    elif [[ "$(printf '%s\n0.58\n' "$fzf_version" | sort -V | head -1)" != 0.58 ]]; then
+        say "$C_YELLOW" "  fzf $fzf_version is too old for agent-session (needs 0.58+)"
+    fi
+}
+
 # ---- argument / menu handling --------------------------------------
-SECTIONS=(packages zsh wezterm nvim mpv fonts opencode claude ssh)
+SECTIONS=(packages zsh wezterm nvim mpv fonts opencode claude ssh agent_session)
 declare -A DO=()
 ANY_FLAG=false
 NO_INSTALL=false
@@ -590,6 +647,7 @@ HEADLESS=false
 for arg in "$@"; do
     case "$arg" in
         --all) for s in "${SECTIONS[@]}"; do DO[$s]=true; done; ANY_FLAG=true ;;
+        --agent-session) DO[agent_session]=true; ANY_FLAG=true ;;
         --packages|--zsh|--wezterm|--nvim|--mpv|--fonts|--opencode|--claude|--ssh)
             DO[${arg#--}]=true; ANY_FLAG=true ;;
         # Modifier, not a section — on its own it still shows the menu.
@@ -621,6 +679,7 @@ if ! $ANY_FLAG; then
     echo "  7) opencode config (~/.config/opencode)"
     echo "  8) Claude Code config (~/.claude)"
     echo "  9) SSH setup (Include ~/.ssh/hosts.conf in ~/.ssh/config; template if missing)"
+    echo " 10) agent-session (clone to ~/dev, build with cargo)"
     echo "  A) All"
     echo "  Q) Quit"
     printf '%sEnter selection (e.g. '\''1,2'\'' or '\''A'\''): %s' "$C_CYAN" "$C_RESET"
@@ -633,7 +692,7 @@ if ! $ANY_FLAG; then
         *)
             IFS=',' read -ra parts <<< "$choice"
             for p in "${parts[@]}"; do
-                if [[ "$p" =~ ^[1-9]$ ]]; then
+                if [[ "$p" =~ ^([1-9]|10)$ ]]; then
                     DO[${SECTIONS[p-1]}]=true
                 else
                     say "$C_RED" "Ignoring unknown selection: $p"
