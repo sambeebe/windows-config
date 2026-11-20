@@ -1,11 +1,15 @@
 #!/bin/sh
 # statusline: Claude Code's status line — which computer this session is
-# running on, the model and effort, and the directory it's working in:
+# running on, the session's name, the model and effort, and the directory
+# it's working in:
 #
-#   DESKTOP-1 Opus high ~/project
+#   DESKTOP-1 fix-login Opus high ~/project
 #
 #   DESKTOP-1   the machine name, when SHOW_HOSTNAME is truthy (1/true/yes/on),
 #               the same variable the zsh prompt and opencode read
+#   fix-login   the session's name: set with /rename or --name, else the title
+#               Claude Code generates for it; "unnamed" until it has either.
+#               opencode shows the same (opencode/tui-plugins/session-name.tsx)
 #   Opus        the model's display name
 #   high        the effort level (Claude Code only sends it for models with one)
 #   ~/project   the session's working directory
@@ -34,6 +38,7 @@ truthy() {
 dir=$(printf '%s' "$input" | json_str current_dir)
 [ -n "$dir" ] || dir=$(printf '%s' "$input" | json_str cwd)
 [ -n "$dir" ] || dir=$PWD
+name=$(printf '%s' "$input" | json_str session_name)
 model=$(printf '%s' "$input" | json_str display_name)
 # "effort": {"level": "high"} — read level from inside that object only.
 effort=$(printf '%s' "$input" | tr -d '\n' |
@@ -52,6 +57,11 @@ done
 if truthy "${SHOW_HOSTNAME:-}"; then
     host=$(uname -n)
     printf '\033[33m%s\033[0m ' "${host%%.*}"
+fi
+if [ -n "$name" ]; then
+    printf '\033[32m%s\033[0m ' "$name"
+else
+    printf '\033[2munnamed\033[0m '
 fi
 [ -n "$model" ] && printf '\033[35m%s\033[0m ' "$model"
 [ -n "$effort" ] && printf '\033[1m%s\033[0m ' "$effort"
