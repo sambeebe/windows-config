@@ -189,6 +189,8 @@ function zzz { cd ..\..}
 function mkcd($in) { mkdir $in && cd $in }
 
 Set-Alias oc opencode
+# Shadows MinGW's assembler (as.exe) at the prompt only; builds still find it.
+Set-Alias as agent-session
 
 Set-Alias nuke "C:\Program Files\Nuke15.2v5\Nuke15.2.exe"
 

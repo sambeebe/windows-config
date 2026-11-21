@@ -482,6 +482,8 @@ alias sz='source ~/.zshrc'
 
 alias yolo='claude --dangerously-skip-permissions'
 alias oc='opencode'
+# Shadows the GNU assembler at the prompt only; builds still find it.
+alias as='agent-session'
 alias kolo='opencode run --dangerously-skip-permissions'
 alias codexyolo='codex --dangerously-bypass-approvals-and-sandbox'
 
