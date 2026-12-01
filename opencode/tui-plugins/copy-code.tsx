@@ -8,8 +8,7 @@
 //
 // Keys can be overridden via plugin options in tui.json:
 //   "plugin": [["./tui-plugins/copy-code.tsx", { "pick": "alt+c", "direct": "alt" }]]
-// Set "direct": false to disable the numbered shortcuts. Claude Code has the
-// same picker as the `yank` mod (claude/mods/yank).
+// Set "direct": false to disable the numbered shortcuts.
 //
 // Lives outside ~/.config/opencode/plugins/ on purpose: that directory is
 // auto-loaded as *server* plugins, and this is a TUI-only plugin.
