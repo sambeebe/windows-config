@@ -429,7 +429,7 @@ yy() {
 # Hostname in the prompt when SHOW_HOSTNAME is truthy (set-env SHOW_HOSTNAME 1).
 # Checked before every prompt so toggling it takes effect immediately;
 # starship.toml shows $PROMPT_HOST via its env_var module. opencode and
-# Claude Code read the same variable (opencode/tui-plugins/hostname.tsx,
+# Claude Code read the same variable (opencode/plugins/prompt-status/tui.tsx,
 # claude/statusline.sh).
 _prompt_host() {
     if [[ ${SHOW_HOSTNAME:l} == (1|true|yes|on) ]]; then

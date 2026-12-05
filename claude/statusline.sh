@@ -9,7 +9,7 @@
 #               the same variable the zsh prompt and opencode read
 #   fix-login   the session's name: set with /rename or --name, else the title
 #               Claude Code generates for it; "unnamed" until it has either.
-#               opencode shows the same (opencode/tui-plugins/session-name.tsx)
+#               opencode shows the same (opencode/plugins/prompt-status/tui.tsx)
 #   Opus        the model's display name
 #   high        the effort level (Claude Code only sends it for models with one)
 #   ~/project   the session's working directory

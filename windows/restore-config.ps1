@@ -747,7 +747,7 @@ if ($DoOpencode) {
         }
 
         if (!(Get-Command opencode -ErrorAction SilentlyContinue)) {
-            Write-Host "opencode is not installed. Install it with: npm install -g opencode-ai" -ForegroundColor Yellow
+            Write-Host "opencode is not installed. Install it with: npm install -g @opencode/cli" -ForegroundColor Yellow
         }
     }
 }

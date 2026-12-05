@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "session": {
+    "sidebar": "hide"
+  },
+  "prompt": {
+    "paste": "full"
+  },
+  "tabs": {
+    "mode": "off"
+  },
+  "keybinds": {
+    "input.delete": "delete,shift+delete",
+    "session.first": "ctrl+g,home,ctrl+home",
+    "session.last": "ctrl+alt+g,end,ctrl+end"
+  }
+}

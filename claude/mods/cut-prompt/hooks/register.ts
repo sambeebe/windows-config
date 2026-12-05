@@ -9,7 +9,7 @@
 // SSH too. The box is only cleared once the copy took. No popup when it
 // works; a toast appears only if the copy or the clear fails. Typing /cut-prompt
 // itself finds an empty box (the command was the draft), so it's for the key.
-// opencode has the same key (opencode/tui-plugins/cut-prompt.ts).
+// opencode has the same key (opencode/plugins/cut-prompt/tui.ts).
 
 import type { Register } from 'claude-code'
 

@@ -1,6 +1,6 @@
 // clipboard: write the system clipboard from a TUI plugin. Shared by
-// copy-code.tsx and cut-prompt.ts; not a plugin itself, so it isn't listed in
-// tui.json.
+// plugins/copy-code and plugins/cut-prompt. It lives outside plugins/ because
+// opencode treats every folder in there as a plugin.
 
 import { spawn, spawnSync } from "node:child_process"
 
