@@ -36,13 +36,19 @@ export function writeClipboard(text: string): Promise<void> {
     const passthrough = `\x1bPtmux;\x1b${seq}\x1b\\`
     process.stdout.write(process.env.TMUX ? seq + passthrough : process.env.STY ? passthrough : seq)
   }
-  const cmd = copyCommand()
+  // On Windows, ASCII-only text goes through clip.exe as UTF-16 (~20 ms)
+  // instead of PowerShell (~250 ms), which is what a caller waits on. clip.exe
+  // guesses the encoding of input without a byte-order mark and garbles short
+  // non-ASCII text (a lone "é"), and keeps a byte-order mark as a character, so
+  // anything non-ASCII still goes through PowerShell.
+  const fast = process.platform === "win32" && /^[\x00-\x7f]*$/.test(text)
+  const cmd = fast ? ["clip.exe"] : copyCommand()
   if (!cmd) return osc52 ? Promise.resolve() : Promise.reject(new Error("no clipboard tool found"))
   const native = new Promise<void>((resolve, reject) => {
     const child = spawn(cmd[0], cmd.slice(1), { stdio: ["pipe", "ignore", "ignore"] })
     child.on("error", reject)
     child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd[0]} exited ${code}`))))
-    child.stdin.end(text)
+    child.stdin.end(fast ? Buffer.from(text, "utf16le") : text)
   })
   return osc52 ? native.catch(() => {}) : native
 }
