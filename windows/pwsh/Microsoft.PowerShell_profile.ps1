@@ -1305,6 +1305,36 @@ Set-Alias ls lsd
 Set-Alias d  lsd
 Set-Alias l  lsn
 
+# rm with Unix-style flags, since Remove-Item can't parse -rf:
+#   rm file    rm -r dir    rm -rf a b *.tmp
+# -r removes folders; -f also removes hidden/read-only items and stays quiet
+# about paths that don't exist. Without -r a folder is refused, not prompted.
+Remove-Item Alias:rm -Force -ErrorAction SilentlyContinue
+function rm {
+    $recurse = $false; $force = $false; $paths = @()
+    foreach ($a in $args) {
+        if ("$a" -cmatch '^-[rRf]+$') {
+            if ("$a" -match 'r') { $recurse = $true }
+            if ("$a" -cmatch 'f') { $force = $true }
+        } else { $paths += "$a" }
+    }
+    if (-not $paths) { Write-Error 'usage: rm [-rf] <path>...'; return }
+    foreach ($p in $paths) {
+        $items = @(Get-Item -Path $p -Force -ErrorAction SilentlyContinue)
+        if (-not $items) {
+            if (-not $force) { Write-Error "rm: no such file or folder: $p" }
+            continue
+        }
+        foreach ($item in $items) {
+            if ($item.PSIsContainer -and -not $recurse) {
+                Write-Error "rm: $($item.FullName) is a folder (use -r)"
+                continue
+            }
+            Remove-Item -LiteralPath $item.FullName -Recurse:$recurse -Force:$force
+        }
+    }
+}
+
 
 function cpath {
     param(
