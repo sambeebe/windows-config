@@ -1,7 +1,6 @@
 ---
 name: iterate
-description: Treat the last response as a draft and revise it in place. The user replies with questions and corrections, and each reply is the whole response again, updated.
-disable-model-invocation: true
+description: Treat the last response as a draft and revise it in place. The user replies with questions and corrections, and each reply is the whole response again, updated. Use only when the user runs it or asks by name to iterate on a response; never start it on your own.
 ---
 
 # Iterate on the last response
