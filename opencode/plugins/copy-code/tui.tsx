@@ -4,7 +4,9 @@
 //   alt+c        picker over every fenced block AND inline `code` span in the
 //                session, newest reply first (blocks before inline spans within
 //                a reply): filter field on top, results on the left, a live
-//                preview of the highlighted one on the right. Every filter word
+//                preview of the highlighted one on the right (long lines wrap).
+//                Each result shows its language (or "inline") and whether it
+//                is one line or a block of N lines. Every filter word
 //                must appear somewhere in the snippet, not just its first line.
 //                Enter (or a click) copies the whole item.
 //
@@ -119,10 +121,30 @@ function tag(it: Item) {
   return it.kind === "inline" ? "inline" : it.lang || "code"
 }
 
-// The list shows only a snippet's first line, so say when there's more.
-function label(it: Item) {
+// The list shows only a snippet's first line, so each row also says whether
+// it pastes as one line or as a block of several.
+function size(it: Item) {
   const n = it.code.split("\n").length
-  return n > 1 ? `${tag(it)} · ${n} lines` : tag(it)
+  return n > 1 ? `${n} lines` : "1 line"
+}
+
+function label(it: Item) {
+  return `${tag(it)} · ${size(it)}`
+}
+
+// Split a line into pieces no wider than `width`, breaking after a space when
+// one falls in the back half of the piece, else mid-word.
+function wrap(line: string, width: number) {
+  const pieces: string[] = []
+  let rest = line
+  while (rest.length > width) {
+    const space = rest.lastIndexOf(" ", width - 1)
+    const cut = space >= width / 2 ? space + 1 : width
+    pieces.push(rest.slice(0, cut))
+    rest = rest.slice(cut)
+  }
+  pieces.push(rest)
+  return pieces
 }
 
 async function copyItem(context: Context, it: Item) {
@@ -182,9 +204,13 @@ function Picker(props: { context: Context; entries: readonly Entry[] }) {
   const current = () => matches()[clamp(selected(), 0, matches().length - 1)]
 
   const rows = clamp(((context.renderer as { height?: number }).height ?? 30) - 14, 5, 24)
-  const TAG = 10
-  const RESULT = 36
-  const PREVIEW = 54
+  const TAG = 8
+  const SIZE = 9 // "999 lines"
+  const RESULT = 30
+  const LIST = TAG + SIZE + RESULT + 4
+  // What's left of the dialog's 112 inner columns, less the preview's border
+  // and padding.
+  const PREVIEW = 112 - LIST - 1 - 4
   // The window of results shown keeps the highlighted one in view.
   const start = () => clamp(selected() - Math.floor(rows / 2), 0, Math.max(0, matches().length - rows))
   const shown = () => matches().slice(start(), start() + rows)
@@ -215,16 +241,34 @@ function Picker(props: { context: Context; entries: readonly Entry[] }) {
     ],
   }))
 
+  // Long lines wrap; a continuation row has no line number. Whatever doesn't
+  // fit in the pane is summed up on its last row.
   const previewLines = () => {
     const entry = current()
     if (!entry) return []
     const lines = entry.item.code.split("\n")
-    const width = String(Math.min(lines.length, rows)).length
-    const out = lines.slice(0, rows - 2).map((line, i) => ({
-      number: String(i + 1).padStart(width),
-      text: clip(line.replace(/\t/g, "  "), PREVIEW - width - 1),
-    }))
-    if (lines.length > rows - 2) out.push({ number: "".padStart(width), text: `… ${lines.length - (rows - 2)} more lines` })
+    const room = rows - 2
+    const gutter = String(Math.min(lines.length, room)).length
+    const blank = "".padStart(gutter)
+    const wrapped = lines.map((line, i) =>
+      wrap(line.replace(/\t/g, "  "), PREVIEW - gutter - 1).map((text, j) => ({
+        number: j ? blank : String(i + 1).padStart(gutter),
+        text,
+      })),
+    )
+    if (wrapped.flat().length <= room) return wrapped.flat()
+
+    // Too tall: whole lines while they fit, leaving a row for the summary.
+    // A single line taller than the pane shows as much of itself as fits.
+    const out: { number: string; text: string }[] = []
+    let shown = 0
+    while (shown < lines.length && out.length + wrapped[shown]!.length <= room - 1) out.push(...wrapped[shown++]!)
+    if (!shown) {
+      out.push(...wrapped[0]!.slice(0, room - 1))
+      shown = 1
+    }
+    const more = lines.length - shown
+    out.push({ number: blank, text: more ? `… ${more} more line${more === 1 ? "" : "s"}` : "…" })
     return out
   }
   const previewTitle = () => {
@@ -256,7 +300,7 @@ function Picker(props: { context: Context; entries: readonly Entry[] }) {
         }}
       />
       <box flexDirection="row" gap={1} height={rows}>
-        <box flexDirection="column" width={TAG + RESULT + 2}>
+        <box flexDirection="column" width={LIST}>
           <Show when={matches().length} fallback={<text fg={theme.text.muted}>No matches</text>}>
             <For each={shown()}>
               {(entry, i) => {
@@ -272,7 +316,7 @@ function Picker(props: { context: Context; entries: readonly Entry[] }) {
                     }}
                   >
                     <text fg={active() ? theme.text.selection : theme.text.muted}>
-                      {` ${tag(entry.item).slice(0, TAG).padEnd(TAG)} `}
+                      {` ${tag(entry.item).slice(0, TAG).padEnd(TAG)} ${size(entry.item).padStart(SIZE)}  `}
                     </text>
                     <text fg={active() ? theme.text.selection : theme.text.base}>
                       {clip(firstLine(entry.item.code, RESULT), RESULT)}

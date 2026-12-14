@@ -11,6 +11,7 @@
   },
   "keybinds": {
     "input.delete": "delete,shift+delete",
+    "session.copy.id": "alt+i",
     "session.first": "ctrl+g,home,ctrl+home",
     "session.last": "ctrl+alt+g,end,ctrl+end"
   }
