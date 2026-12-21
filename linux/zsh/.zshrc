@@ -716,6 +716,13 @@ c() {
   echo "Copied: $full"
 }
 
+# mkcd: make a folder (and any missing parents) and cd into it.
+# Matches the PowerShell `mkcd`.
+mkcd() {
+  (( $# == 1 )) || { echo "usage: mkcd <dir>" >&2; return 2; }
+  mkdir -p -- "$1" && cd -- "$1"
+}
+
 # alttab: turn GNOME's Alt+Tab switcher off so the keystroke reaches a remote
 # session instead. RustDesk never sees Alt+Tab because mutter grabs it first,
 # and a compositor grab can't be overridden by the client. Only the <Alt>

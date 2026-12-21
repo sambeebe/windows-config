@@ -120,7 +120,7 @@ Only the `<Alt>` bindings are stripped, so `Super+Tab` keeps switching windows o
 - **`!!`** = previous command. `sudo !!` is the classic.
 - **`!$`** = last argument of previous command. `mkdir foo && cd !$`
 - **`**/*.py`** (with `EXTENDED_GLOB`) = recursive glob. No need for `find` for simple cases.
-- **`take foo`** = `mkdir foo && cd foo` (built-in).
+- **`mkcd foo`** = `mkdir -p foo && cd foo` (same name in pwsh). Not `take`: that's oh-my-zsh, which this setup doesn't use.
 - **Tab on a partial path** completes it; if ambiguous, hit Tab again to enter the menu and arrow-key through options.
 - **`alt+.`** inserts the last argument of the previous command. Repeat to walk further back.
 
