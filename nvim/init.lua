@@ -658,28 +658,33 @@ require("lualine").setup({
 	extensions = {},
 })
 
--- Treesitter setup
-require("nvim-treesitter.configs").setup({
-	ensure_installed = {
-		"bash",
-		"c",
-		"diff",
-		"html",
-		"lua",
-		"luadoc",
-		"markdown",
-		"markdown_inline",
-		"query",
-		"vim",
-		"vimdoc",
-	},
-	auto_install = false,
-	highlight = {
-		enable = true,
-		additional_vim_regex_highlighting = { "ruby" },
-	},
-	indent = { enable = true, disable = { "ruby" } },
-})
+-- Treesitter setup. nvim-treesitter's `main` branch (a rewrite) dropped the
+-- nvim-treesitter.configs module, and a fresh :PlugInstall gets `main`, so only
+-- configure it when the module exists (the `master` branch).
+local ts_ok, ts_configs = pcall(require, "nvim-treesitter.configs")
+if ts_ok then
+	ts_configs.setup({
+		ensure_installed = {
+			"bash",
+			"c",
+			"diff",
+			"html",
+			"lua",
+			"luadoc",
+			"markdown",
+			"markdown_inline",
+			"query",
+			"vim",
+			"vimdoc",
+		},
+		auto_install = false,
+		highlight = {
+			enable = true,
+			additional_vim_regex_highlighting = { "ruby" },
+		},
+		indent = { enable = true, disable = { "ruby" } },
+	})
+end
 
 -- Add this to your config
 vim.keymap.set("n", "<leader>nk", function()
