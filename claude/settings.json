@@ -1,6 +1,6 @@
 {
   "env": {
-    "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/cut-prompt"
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods"
   },
   "model": "opus",
   "effortLevel": "medium",

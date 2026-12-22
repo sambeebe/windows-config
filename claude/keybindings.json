@@ -7,6 +7,7 @@
       "bindings": {
         "ctrl+g": null,
         "alt+c": "command:copy",
+        "alt+i": "command:copy-session-id",
         "alt+x": "command:cut-prompt"
       }
     },

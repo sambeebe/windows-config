@@ -1,0 +1,5 @@
+{
+  "name": "copy-session-id",
+  "version": "0.1.0",
+  "description": "Copy the current session's ID to the system clipboard (alt+i)"
+}
