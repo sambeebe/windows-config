@@ -11,14 +11,21 @@
 ; Ctrl + Win + W -> paste the path of the newest screenshot (it stays on the clipboard)
 ^#w::
     if CopyLatestScreenshot() {
-        ; Let go of the hotkey first, so the app sees a plain Ctrl+V
-        KeyWait, w
-        KeyWait, LWin
-        KeyWait, RWin
-        KeyWait, Ctrl
-        Send ^v
+        ; Let go of the hotkey first, so the app sees a plain paste
+        while KeyDown("w") || KeyDown("LWin") || KeyDown("RWin") || KeyDown("Ctrl")
+            Sleep, 10
+        ; Windows Terminal may not have Ctrl+V bound to paste; Shift+Insert is by default
+        if WinActive("ahk_exe WindowsTerminal.exe")
+            Send +{Insert}
+        else
+            Send ^v
     }
 return
+
+; Held on the keyboard, or as far as Windows is concerned (e.g. remapped or simulated keys)
+KeyDown(key) {
+    return GetKeyState(key, "P") || GetKeyState(key)
+}
 
 CopyLatestScreenshot() {
     path := LatestScreenshot()
