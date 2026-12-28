@@ -210,20 +210,38 @@ if [[ -r $ZSH_PLUGINS/zsh-shift-select/zsh-shift-select.plugin.zsh ]]; then
 fi
 
 # --- System clipboard ------------------------------------------------
+# Set $reply to the copy command for the display this shell can reach. An
+# installed wl-copy/xclip isn't enough: over SSH there is no display and they
+# just error out, so fall back to OSC 52, where the local terminal does the copy.
+_clip_cmd() {
+    if [[ -n $WAYLAND_DISPLAY ]] && (( $+commands[wl-copy] )); then
+        reply=(wl-copy)
+    elif [[ -n $DISPLAY ]] && (( $+commands[xclip] )); then
+        reply=(xclip -selection clipboard)
+    elif [[ -n $DISPLAY ]] && (( $+commands[xsel] )); then
+        reply=(xsel --clipboard --input)
+    else
+        reply=(_clip_osc52)
+    fi
+}
+
+# Copy stdin with OSC 52. Goes to /dev/tty so it works when stdout is captured.
+_clip_osc52() {
+    local data
+    data=$(base64 | tr -d '\r\n')
+    if ! { print -rn -- $'\e]52;c;'$data$'\a' > /dev/tty } 2>/dev/null; then
+        print -u2 'no clipboard: no display, and no terminal for OSC 52'
+        return 1
+    fi
+}
+
 # Synchronous copy, used by the `c` alias and the fzf pickers. Unlike the ZLE
 # path below it waits for the copy to land, which is what a command that then
 # prints "Copied: ..." needs.
 _clip_text() {
-    if command -v wl-copy >/dev/null 2>&1; then
-        print -rn -- "$1" | wl-copy
-    elif command -v xclip >/dev/null 2>&1; then
-        print -rn -- "$1" | xclip -selection clipboard
-    elif command -v xsel >/dev/null 2>&1; then
-        print -rn -- "$1" | xsel --clipboard --input
-    else
-        print -u2 'no clipboard tool found (install wl-clipboard, xclip, or xsel)'
-        return 1
-    fi
+    local -a reply
+    _clip_cmd
+    print -rn -- "$1" | $reply
 }
 
 # ZLE's kill-ring lives inside the shell — Ctrl+U/Ctrl+X cuts are invisible
@@ -234,52 +252,55 @@ _clip_text() {
 # for it. Backgrounded it costs ~4ms. Trade-off: holding a kill key on
 # autorepeat can let the copies land out of order, so the clipboard ends up
 # with one of the last few kills rather than strictly the last. Harmless at
-# human speed; not worth a lock.
-if (( $+commands[wl-copy] )); then          # Wayland
-    _clip_put() { print -rn -- "$1" | wl-copy 2>/dev/null &! }
-elif (( $+commands[xclip] )); then          # X11 fallback
-    _clip_put() { print -rn -- "$1" | xclip -selection clipboard 2>/dev/null &! }
-fi
-
-if (( $+functions[_clip_put] )); then
-    # Wrap the kill widgets: run the builtin (.name), then export $CUTBUFFER.
-    for _w in kill-whole-line kill-line backward-kill-word kill-word kill-region; do
-        eval "clip-$_w() { zle .$_w; _clip_put \"\$CUTBUFFER\" }"
-        zle -N clip-$_w
-    done
-    unset _w
-    bindkey -M emacs '^U'      clip-kill-whole-line     # cut whole line
-    bindkey -M emacs '^K'      clip-kill-line           # cut to end of line
-    bindkey -M emacs '^W'      clip-backward-kill-word
-    bindkey -M emacs '^[[3;5~' clip-kill-word           # Ctrl+Delete
-    bindkey -M emacs '^H'      clip-backward-kill-word  # Ctrl+Backspace
-
-    # Cutting a shift-select region (Ctrl+X, Delete, Backspace) — redefining
-    # the plugin's function is enough, the widget already points at it.
-    if (( $+widgets[shift-select::kill-region] )); then
-        function shift-select::kill-region() {
-            zle kill-region -w
-            _clip_put "$CUTBUFFER"
-            zle -K main
-        }
+# human speed; not worth a lock. OSC 52 is written in the foreground instead,
+# so it can't land in the middle of ZLE's own output.
+_clip_put() {
+    local -a reply
+    _clip_cmd
+    if [[ $reply[1] == _clip_osc52 ]]; then
+        print -rn -- "$1" | _clip_osc52 2>/dev/null
+    else
+        print -rn -- "$1" | $reply 2>/dev/null &!
     fi
+}
 
-    # Copy without cutting: whole line, or the selection if one is active.
-    # On ^X^W / ^W, not ^C — ^C is the tty's intr char and raises SIGINT
-    # before ZLE ever sees it, so it can't be bound.
-    clip-copy-line() {
-        if (( REGION_ACTIVE )); then
-            zle .copy-region-as-kill
-            _clip_put "$CUTBUFFER"
-            zle -K main
-        else
-            _clip_put "$BUFFER"
-        fi
+# Wrap the kill widgets: run the builtin (.name), then export $CUTBUFFER.
+for _w in kill-whole-line kill-line backward-kill-word kill-word kill-region; do
+    eval "clip-$_w() { zle .$_w; _clip_put \"\$CUTBUFFER\" }"
+    zle -N clip-$_w
+done
+unset _w
+bindkey -M emacs '^U'      clip-kill-whole-line     # cut whole line
+bindkey -M emacs '^K'      clip-kill-line           # cut to end of line
+bindkey -M emacs '^W'      clip-backward-kill-word
+bindkey -M emacs '^[[3;5~' clip-kill-word           # Ctrl+Delete
+bindkey -M emacs '^H'      clip-backward-kill-word  # Ctrl+Backspace
+
+# Cutting a shift-select region (Ctrl+X, Delete, Backspace) — redefining
+# the plugin's function is enough, the widget already points at it.
+if (( $+widgets[shift-select::kill-region] )); then
+    function shift-select::kill-region() {
+        zle kill-region -w
+        _clip_put "$CUTBUFFER"
+        zle -K main
     }
-    zle -N clip-copy-line
-    bindkey -M emacs        '^X^W' clip-copy-line
-    bindkey -M shift-select '^W'   clip-copy-line
 fi
+
+# Copy without cutting: whole line, or the selection if one is active.
+# On ^X^W / ^W, not ^C — ^C is the tty's intr char and raises SIGINT
+# before ZLE ever sees it, so it can't be bound.
+clip-copy-line() {
+    if (( REGION_ACTIVE )); then
+        zle .copy-region-as-kill
+        _clip_put "$CUTBUFFER"
+        zle -K main
+    else
+        _clip_put "$BUFFER"
+    fi
+}
+zle -N clip-copy-line
+bindkey -M emacs        '^X^W' clip-copy-line
+(( $+widgets[shift-select::kill-region] )) && bindkey -M shift-select '^W' clip-copy-line
 
 # Syntax highlighting — must be sourced LAST among plugins.
 if [[ -r $ZSH_PLUGINS/fast-syntax-highlighting/fast-syntax-highlighting.plugin.zsh ]]; then
@@ -705,7 +726,7 @@ function pull { _mirror pull "$@" }
 alias pull='noglob pull'   # leave * and ? in pull paths for the remote side
 
 # c: copy the absolute path of a file/dir (or cwd if no arg) to the clipboard.
-# Mirrors the Windows `c` alias (cpath). Uses wl-copy (Wayland), then xclip/xsel (X11).
+# Mirrors the Windows `c` alias (cpath). Uses wl-copy (Wayland), xclip/xsel (X11), else OSC 52 (SSH).
 c() {
   local target="${1:-.}" full
   if ! full="$(realpath -e -- "$target" 2>/dev/null)"; then

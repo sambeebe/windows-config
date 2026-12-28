@@ -52,7 +52,7 @@ These work in zsh, bash, the Python REPL, psql, and anything else using GNU read
 
 **zsh-shift-select** — Brings GUI-style text selection to the prompt: Shift+arrows / Shift+Home / Shift+End extend a selection, Delete or Backspace cuts it. `.zshrc` layers three Windows-muscle-memory bindings on top — `Ctrl+X Ctrl+A` select-all, `Ctrl+V` paste from the kill-ring, `Ctrl+Z` undo. This is the one plugin that contradicts the "terminal owns selection" split above; it's deliberate.
 
-**System clipboard** — ZLE's kill-ring is internal to the shell, so a cut is normally invisible to the rest of the desktop. `.zshrc` wraps the kill widgets to mirror `$CUTBUFFER` into the real clipboard via `wl-copy` (Wayland; `xclip` fallback on X11). So `Ctrl+U`, `Ctrl+K`, `Ctrl+W`, `Ctrl+Delete`, `Ctrl+Backspace` and cutting a shift-select region all land in the system clipboard, pasteable anywhere with `Ctrl+V`. `Ctrl+X Ctrl+W` copies without cutting (`Ctrl+W` alone while a selection is active). Copy is *not* on `Ctrl+C` — that's the tty's `intr` character and raises SIGINT before ZLE sees the key, so it can't be bound.
+**System clipboard** — ZLE's kill-ring is internal to the shell, so a cut is normally invisible to the rest of the desktop. `.zshrc` wraps the kill widgets to mirror `$CUTBUFFER` into the real clipboard via `wl-copy` on Wayland or `xclip`/`xsel` on X11. With no display, as over SSH, it uses OSC 52 instead, so the text lands in the clipboard of the machine you are sitting at (the terminal has to support OSC 52). So `Ctrl+U`, `Ctrl+K`, `Ctrl+W`, `Ctrl+Delete`, `Ctrl+Backspace` and cutting a shift-select region all land in the system clipboard, pasteable anywhere with `Ctrl+V`. `Ctrl+X Ctrl+W` copies without cutting (`Ctrl+W` alone while a selection is active). Copy is *not* on `Ctrl+C` — that's the tty's `intr` character and raises SIGINT before ZLE sees the key, so it can't be bound.
 
 **fzf** (`Ctrl+R`, `Ctrl+T`, `Alt+C`)
 - `Ctrl+R` — fuzzy history (way better than ↑↑↑)
@@ -197,7 +197,7 @@ Update plugins later with `git -C <plugin-dir> pull`. The versions this config i
 
 Required for the headline features: `zsh`, `git`, `fzf`, `zoxide`, `neovim`.
 
-Optional — every one is guarded by `command -v` in `.zshrc` and falls back cleanly if absent: `fd-find`, `yazi`, `eza`, `bat`, `ripgrep`, `wl-clipboard` / `xclip` / `xsel` (for the `c` copy-path function), `xdotool` (for `finder`).
+Optional — every one is guarded by `command -v` in `.zshrc` and falls back cleanly if absent: `fd-find`, `yazi`, `eza`, `bat`, `ripgrep`, `wl-clipboard` / `xclip` / `xsel` (clipboard on a local desktop; OSC 52 is used without them), `xdotool` (for `finder`).
 
 The `restoggle` and `zoom` aliases call `gdisplay`, a personal script in `~/.local/bin` that isn't managed by this repo.
 
