@@ -744,6 +744,229 @@ mkcd() {
   mkdir -p -- "$1" && cd -- "$1"
 }
 
+# ---- cpu / gpu: what's using the machine right now, busiest first ----
+#   cpu   gpu          top 12, measured over about a second
+#   cpu 25   gpu -mem  more rows; sort by RAM / VRAM instead
+# Same as in the PowerShell profile: 100% is the whole machine (top and htop
+# call one core 100%), and processes with the same name are added together.
+_usage_args() {   # <command> [args]: sets the caller's $top and $mem
+    local name=$1 arg
+    shift
+    for arg; do
+        case $arg in
+            <->)           top=$arg ;;
+            -mem|--mem|-m) mem=1 ;;
+            *)             print -u2 "usage: $name [rows] [-mem]"; return 2 ;;
+        esac
+    done
+}
+
+# <usage label> <memory label>; rows on stdin: name, usage, MB, count (tab-separated)
+_usage_table() {
+    local -a order=(-k2,2nr -k3,3nr)
+    (( mem )) && order=(-k3,3nr -k2,2nr)
+    LC_ALL=C sort -t $'\t' $order | head -n $top | LC_ALL=C awk -F '\t' -v usage="$1" -v memory="$2" '
+        BEGIN { printf "\n%-18s %6s %8s %6s\n", "Name", usage, memory, "Count" }
+        { printf "%-18s %6.1f %8d %6d\n", $1, $2, $3, $4 }'
+}
+
+cpu() {
+    local top=12 mem=0 header
+    _usage_args cpu "$@" || return
+    # The kernel only keeps running totals, so usage is the change between two reads.
+    {
+        command cat /proc/stat /proc/[0-9]*/stat
+        sleep 1
+        echo second
+        command cat /proc/stat /proc/[0-9]*/stat
+        command grep RssAnon /proc/[0-9]*/status   # memory not shared with others
+        command cat /proc/meminfo
+    } 2>/dev/null | LC_ALL=C awk '
+        $0 == "second" { second = 1 }
+        $1 == "cpu" {   # user nice system idle iowait irq softirq steal
+            sum = 0
+            for (i = 2; i <= 9; i++) sum += $i
+            ticks = sum - ticks
+            idle = $5 + $6 - idle
+        }
+        /^[0-9]+ \(/ {   # pid (name) state ...; the name can contain spaces and brackets
+            name = substr($0, length($1) + 3)
+            sub(/\) [^)]*$/, "", name)
+            rest = $0
+            sub(/^.*\) /, "", rest)
+            split(rest, field, " ")
+            used = field[12] + field[13]   # user + system time
+            if (!second) { before[$1] = used; next }
+            names[$1] = name
+            count[name]++
+            if ($1 in before && used > before[$1]) usage[name] += used - before[$1]
+        }
+        /^\/proc\// { split($1, path, "/"); if (path[3] in names) ram[names[path[3]]] += $2 }
+        $1 == "MemTotal:" { size = $2 }
+        $1 == "MemAvailable:" { free = $2 }
+        END {
+            printf "CPU %.0f%% busy, RAM %.1f of %.1f GB used\n", 100 * (1 - idle / ticks), (size - free) / 1048576, size / 1048576
+            for (name in count) printf "%s\t%.2f\t%d\t%d\n", name, 100 * usage[name] / ticks, ram[name] / 1024, count[name]
+        }' | { IFS= read -r header; print -r -- $header; _usage_table 'CPU %' 'RAM MB' }
+}
+
+gpu() {
+    local top=12 mem=0
+    _usage_args gpu "$@" || return
+    if ! command -v nvidia-smi >/dev/null 2>&1; then
+        print -u2 'gpu: needs nvidia-smi (comes with the NVIDIA driver). For AMD or Intel, try nvtop.'
+        return 1
+    fi
+    nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits |
+        LC_ALL=C awk -F ', ' '{ printf "%s: %s%% busy, VRAM %.1f of %.1f GB used, %s°C\n", $1, $2, $3 / 1024, $4 / 1024, $5 }'
+    nvidia-smi pmon -c 1 -s um | LC_ALL=C awk '
+        # Which columns there are depends on the driver version, so go by the header.
+        $1 == "#" { if ($2 == "gpu") for (i = 2; i <= NF; i++) col[$i] = i - 1; next }
+        !("pid" in col) { print > "/dev/stderr"; next }
+        $col["pid"] == "-" { next }
+        {
+            pid = $col["pid"]
+            name = $col["command"]
+            for (i = col["command"] + 1; i <= NF; i++) name = name " " $i
+            names[pid] = name
+            # Like Task Manager, count the busiest part of the card (compute/3D, video...)
+            n = split("sm enc dec jpg ofa", part, " ")
+            for (i = 1; i <= n; i++) if (part[i] in col && $col[part[i]] + 0 > busy[pid]) busy[pid] = $col[part[i]] + 0
+            vram[pid] += $col["fb"]
+        }
+        END {
+            for (pid in names) { name = names[pid]; count[name]++; usage[name] += busy[pid]; total[name] += vram[pid] }
+            for (name in count) printf "%s\t%.2f\t%d\t%d\n", name, usage[name], total[name], count[name]
+        }' | _usage_table 'GPU %' 'VRAM MB'
+}
+
+# ---- keys: the shortcuts we've set up, read live from each app's config --
+#   keys            all of them, system-wide ones last (nearest the prompt)
+#   keys ctrl+t     only rows containing that text (key, app or description)
+keys() {
+    command -v python3 >/dev/null 2>&1 || { print -u2 'keys: needs python3'; return 1 }
+    # fzf's keys come from its own script rather than ~/.zshrc, so ask zsh for them.
+    python3 - "$*" "$(bindkey -M emacs | command grep '" fzf-')" <<'PY'
+import glob, json, os, re, subprocess, sys
+
+home = os.path.expanduser("~")
+conf = os.environ.get("XDG_CONFIG_HOME") or home + "/.config"
+rows = []
+
+def add(app, keys, does):
+    rows.append((app, keys, does.strip()))
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""   # app not set up on this machine
+
+def load(path):
+    try:
+        return json.loads(read(path) or "{}")
+    except ValueError as error:
+        print("keys: can't read %s: %s" % (path, error), file=sys.stderr)
+        return {}
+
+def words(name):    # SplitHorizontal, next-file, open_in_explorer -> separate words
+    return re.sub(r"[_-]", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", name)).lower()
+
+def nice(keys):     # ctrl+shift+d -> Ctrl+Shift+D
+    return re.sub(r"(^|[+ ])(\w+)", lambda m: m[1] + (m[2] if re.search("[a-z][A-Z]", m[2]) else m[2].capitalize()), keys)
+
+# mpv
+for line in read(conf + "/mpv/input.conf").splitlines():
+    m = re.match(r"\s*([^#\s]\S*)\s+(.+)", line)
+    if m:
+        add("mpv", m[1], m[2])
+for path in sorted(glob.glob(conf + "/mpv/scripts/*.lua")):
+    for key, name in re.findall(r'(?m)^\s*mp\.add_(?:forced_)?key_binding\("([^"]+)",\s*"([^"]+)"', read(path)):
+        add("mpv", key, words(name))
+
+# opencode
+for name, keys in load(conf + "/opencode/cli.json").get("keybinds", {}).items():
+    add("opencode", nice(str(keys).replace(",", ", ")), name.replace(".", " "))
+
+# Claude Code (null means a default was switched off)
+claude = os.environ.get("CLAUDE_CONFIG_DIR") or home + "/.claude"
+for group in load(claude + "/keybindings.json").get("bindings", []):
+    for keys, does in group["bindings"].items():
+        if does:
+            add("Claude Code", nice(keys), re.sub("^command:", "/", does).replace(":", " "))
+
+# zsh prompt: the bindkey lines in ~/.zshrc; a later one for the same key wins
+special = {"[A": "Up", "[B": "Down", "[H": "Home", "[1~": "Home", "[F": "End", "[4~": "End", "[3~": "Delete",
+           "[1;5D": "Ctrl+Left", "[1;5C": "Ctrl+Right", "[3;5~": "Ctrl+Delete"}
+def sequence(seq):
+    if seq == "^H":
+        return "Ctrl+Backspace"
+    if seq.startswith("^["):
+        return special.get(seq[2:]) or "Alt+" + seq[2:].upper()
+    return re.sub(r"\^(.)", r" Ctrl+\1", seq).strip()
+
+prompt = {}
+for keymap, seq, widget in re.findall(r"(?m)^(?:[^#\n]*&&)?\s*bindkey\s+(?:-M\s+(\S+)\s+)?'([^']+)'\s+(\S+)",
+                                      read(home + "/.zshrc") + "\n" + read(home + "/.zshrc.local")):
+    does = words(re.sub(r"^(clip-|shift-select::)", "", widget))
+    if widget.startswith("clip-"):
+        does += ", to the clipboard"
+    if keymap == "shift-select":
+        does += " (with text selected)"
+    prompt[keymap == "shift-select", sequence(seq)] = does
+for seq, widget in re.findall(r'"([^"]+)" (fzf-\S+)', sys.argv[2]):
+    if seq != "^I":
+        prompt[False, sequence(seq)] = words(widget.replace("-widget", ""))
+for (_, keys), does in prompt.items():
+    add("zsh prompt", keys, does)
+
+# WezTerm: config.keys. Bindings that run a function are described by the comment above them.
+block = re.search(r"(?ms)^config\.keys = \{\n(.*?)^\}", read(conf + "/wezterm/wezterm.lua"))
+block = re.sub(r"(?m)^\s*--\s*\{.*\n", "", block[1]) if block else ""
+for comment, key, mods, action, arg in re.findall(
+        r'(?:--\s*([^\n]*)\n\s*)?\{\s*key = "([^"]+)",\s*mods = "([^"]+)",\s*'
+        r'action = wezterm\.action(?:\.(\w+)|_callback)(?:\(\s*\{?\s*"(\w+)")?', block):
+    does = words(action + " " + arg) if action else re.sub(r"^[^:]*:\s*", "", comment)
+    add("WezTerm", nice(mods.replace("|", "+") + "+" + key), does.replace("send string", "passed on to the shell"))
+
+# GNOME: custom shortcuts, plus built-in ones changed from their default
+try:
+    dump = subprocess.run(["dconf", "dump", "/org/gnome/"], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, universal_newlines=True).stdout
+except OSError:
+    dump = ""
+def accelerator(text):   # <Super><Shift>e -> Super+Shift+E
+    text = re.sub(r"<(\w+)>", r"\1+", text).replace("Primary+", "Ctrl+").replace("Control+", "Ctrl+")
+    return re.sub(r"(^|\+)(\w)$", lambda m: m[1] + m[2].upper(), text)
+for section in re.split(r"(?m)^\[", dump):
+    path, _, body = section.partition("]")
+    if not re.search("keybindings|media-keys", path):
+        continue
+    items = dict(line.split("=", 1) for line in body.splitlines() if "=" in line)
+    if "binding" in items:
+        if items["binding"][1:-1]:
+            add("GNOME", accelerator(items["binding"][1:-1]),
+                "%s: runs %s" % (items.get("name", "''")[1:-1], items.get("command", "''")[1:-1]))
+        continue
+    for name, value in items.items():
+        for text in re.findall(r"'([^']+)'", value):
+            if text != "disabled" and not text.startswith("/"):
+                add("GNOME", accelerator(text), words(name))
+
+want = sys.argv[1].lower()
+rows = [row for row in rows if want in " ".join(row).lower()]
+for app in dict.fromkeys(row[0] for row in rows):
+    mine = [row for row in rows if row[0] == app]
+    width = max(len(row[1]) for row in mine)
+    print("\n  %s" % app)
+    for _, keys, does in mine:
+        print("%s  %s" % (keys.ljust(width), does))
+if not want:
+    print("\nnvim lists its own: press Space s k inside it.")
+PY
+}
+
 # alttab: turn GNOME's Alt+Tab switcher off so the keystroke reaches a remote
 # session instead. RustDesk never sees Alt+Tab because mutter grabs it first,
 # and a compositor grab can't be overridden by the client. Only the <Alt>

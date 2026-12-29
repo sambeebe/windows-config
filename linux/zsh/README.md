@@ -100,6 +100,17 @@ These work in zsh, bash, the Python REPL, psql, and anything else using GNU read
 
 Paths outside home have no mirror and go to (and come from) `~/inbox` on the other machine. Transfers use `sftp`, so folders are created as needed and the other machine's OS and shell don't matter.
 
+**cpu / gpu / keys** — same commands in pwsh:
+
+| command | effect |
+| --- | --- |
+| `cpu` | what's using the CPU and RAM right now, busiest first |
+| `gpu` | same for the graphics card and VRAM (NVIDIA; needs `nvidia-smi`) |
+| `cpu 25`, `gpu -mem` | more rows; sort by memory instead |
+| `keys [text]` | the shortcuts set up here for GNOME, WezTerm, the zsh prompt, Claude Code, opencode and mpv; `text` filters them (needs `python3`) |
+
+In `cpu`, 100% is the whole machine; `top` and `htop` call one core 100%.
+
 **Hostname in the prompt** — `set-env SHOW_HOSTNAME 1` adds a yellow host pill to the left of the starship prompt (takes effect on the next prompt) and the machine name to the right of opencode's prompt bar and in Claude Code's status line (on their next start). `set-env SHOW_HOSTNAME ''` turns it off. Works the same in pwsh for opencode and Claude Code on Windows.
 
 **alttab** — Turns GNOME's Alt+Tab window switcher off and on, for when a remote-desktop client (RustDesk) needs the keystroke to reach the *remote* machine instead of being swallowed by the local compositor.
@@ -134,6 +145,7 @@ Only the `<Alt>` bindings are stripped, so `Super+Tab` keeps switching windows o
 | `$PROFILE` | `~/.zshrc` (alias `nvzsh`) |
 | `. $PROFILE` | `source ~/.zshrc` (alias `sz`) |
 | `get-env` / `set-env` / `list-env` | same names |
+| `cpu` / `gpu` / `keys` | same names |
 | `push` / `pull` (`cpremote` = `push`) | same names |
 | PSReadLine prediction | zsh-autosuggestions |
 | `Set-PSReadLineKeyHandler` | `bindkey` |
