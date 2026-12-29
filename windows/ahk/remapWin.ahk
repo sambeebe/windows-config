@@ -75,6 +75,57 @@ return
     OpenPathTextInExplorer(rawPathText)
 return
 
+; Press Win+W to open the folder in the clipboard, or the folder holding the file in it.
+; Does nothing if the clipboard isn't a real path. (Takes the key from Windows Widgets.)
+#w::
+    clipboardFolder := FolderOf(PathFromText(Clipboard))
+    if (clipboardFolder != "")
+        OpenPathInExplorer(clipboardFolder)
+return
+
+; Press Win+Q to open the file or folder in the clipboard, like double-clicking it.
+; Does nothing if the clipboard isn't a real path. (Windows Search is still on Win+S.)
+#q::
+    clipboardPath := PathFromText(Clipboard)
+    clipboardFolder := FolderOf(clipboardPath)
+    if (clipboardPath = "")
+        return
+    if (clipboardPath = clipboardFolder) {
+        OpenPathInExplorer(clipboardFolder)
+        return
+    }
+
+    Run, "%clipboardPath%", %clipboardFolder%, UseErrorLevel
+    ; e.g. no app set for this type: let Explorer ask. 1223 = admin prompt was declined
+    if (ErrorLevel && A_LastError != 1223)
+        Run, explorer.exe "%clipboardPath%"
+return
+
+; The existing file or folder that the text names, or "".
+; Only looks at the first line, unlike ResolvePathFromText, which hunts for a path anywhere
+PathFromText(text) {
+    RegExMatch(text, "\S[^`r`n]*", line)
+    path := CleanPathCandidate(line)
+
+    ; FileExist would accept wildcards, and paths relative to this script
+    if (!IsAbsoluteWindowsPath(path) || path ~= "[*?]")
+        return ""
+
+    path := StrReplace(path, "/", "\")  ; Explorer can't open paths with forward slashes
+    if !FileExist(path)
+        path := StripEditorLocationSuffixes(path)
+    return FileExist(path) ? path : ""
+}
+
+; A folder gives itself, a file gives the folder it's in
+FolderOf(path) {
+    if (path = "" || InStr(FileExist(path), "D"))
+        return path
+
+    SplitPath, path, , folder
+    return (StrLen(folder) = 2) ? folder . "\" : folder  ; C: -> C:\
+}
+
 OpenPathTextInExplorer(rawPathText) {
     baseDir := ""
     if WinActive("ahk_class CabinetWClass")
