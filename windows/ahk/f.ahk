@@ -1,4 +1,4 @@
-#y::  ; Win + Y
+#y::  ; Win + Y -> download the browser's current page with yt-dlp (runs `y <url>` in the terminal)
     SendMode, Input
 
     Send, ^l          ; Ctrl+L

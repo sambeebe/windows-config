@@ -62,17 +62,17 @@ function Invoke-TabCycle {
 }
 
 # Tab → forward
-Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {
+Set-PSReadLineKeyHandler -Key Tab -Description 'next file or completion' -ScriptBlock {
     Invoke-TabCycle 1
 }
 
 # Shift+Tab → backward
-Set-PSReadLineKeyHandler -Key Shift+Tab -ScriptBlock {
+Set-PSReadLineKeyHandler -Key Shift+Tab -Description 'previous file or completion' -ScriptBlock {
     Invoke-TabCycle -1
 }
 
 # Right arrow → expand folder
-Set-PSReadLineKeyHandler -Key RightArrow -ScriptBlock {
+Set-PSReadLineKeyHandler -Key RightArrow -Description 'go into the folder shown, or move right' -ScriptBlock {
 
     $line = $null
     $cursor = $null
@@ -1355,6 +1355,201 @@ function cpath {
 
 # Short alias
 Set-Alias c cpath
+
+# ---- cpu / gpu: what's using the machine right now, busiest first ----------
+#   cpu   gpu          top 12, measured over about a second
+#   cpu 25   gpu -mem  more rows; sort by RAM / VRAM instead
+# Processes with the same name are added together (Count says how many).
+function cpu([int]$Top = 12, [switch]$Mem) {
+    # These counters only go up, so usage is the change between two reads.
+    $read = {
+        Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property Name, IDProcess, PercentProcessorTime, WorkingSetPrivate, Timestamp_Sys100NS |
+            Where-Object { $_.IDProcess -notin 0, $PID }  # not the totals, nor this shell, busy measuring
+    }
+    $before = @{}
+    & $read | ForEach-Object { $before[$_.IDProcess] = $_ }
+    Start-Sleep -Milliseconds 500
+    $rows = & $read | ForEach-Object {
+        $old = $before[$_.IDProcess]
+        $share = if ($old) { ($_.PercentProcessorTime - $old.PercentProcessorTime) / ($_.Timestamp_Sys100NS - $old.Timestamp_Sys100NS) } else { 0 }
+        [pscustomobject]@{
+            Name  = $_.Name -replace '#\d+$'
+            Usage = [math]::Max(0.0, 100 * $share / [Environment]::ProcessorCount)
+            Bytes = $_.WorkingSetPrivate
+        }
+    }
+    $os = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize, FreePhysicalMemory
+    $total = ($rows | Measure-Object Usage -Sum).Sum
+    "CPU {0:N0}% busy, RAM {1:N1} of {2:N1} GB used" -f $total, (($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB), ($os.TotalVisibleMemorySize / 1MB)
+    Show-Usage $rows 'CPU %' 'RAM MB' $Top $Mem
+}
+
+function gpu([int]$Top = 12, [switch]$Mem) {
+    $read = { Get-CimInstance Win32_PerfRawData_GPUPerformanceCounters_GPUEngine -Property Name, UtilizationPercentage, Timestamp_Sys100NS }
+    $before = @{}
+    & $read | ForEach-Object { $before[$_.Name] = $_ }
+    Start-Sleep -Milliseconds 700
+    # A process has a row per engine (3D, copy, video...). Like Task Manager, count its busiest one.
+    $busiest = @{}
+    & $read | ForEach-Object {
+        $old = $before[$_.Name]
+        if ($old -and $_.Name -match '^pid_(\d+)_') {
+            $id = [int]$Matches[1]
+            $usage = 100 * ($_.UtilizationPercentage - $old.UtilizationPercentage) / ($_.Timestamp_Sys100NS - $old.Timestamp_Sys100NS)
+            $busiest[$id] = [math]::Max([double]$busiest[$id], $usage)
+        }
+    }
+    $names = @{}
+    Get-Process | ForEach-Object { $names[$_.Id] = $_.Name }
+    # LocalUsage, not DedicatedUsage: that one can claim more memory than the card has.
+    $rows = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -Property Name, LocalUsage | ForEach-Object {
+        $id = [int]($_.Name -replace '^pid_(\d+)_.*', '$1')
+        [pscustomobject]@{ Name = $names[$id] ?? "pid $id"; Usage = [double]$busiest[$id]; Bytes = $_.LocalUsage }
+        $busiest.Remove($id)  # with two GPUs a process has two memory rows: count its usage once
+    }
+    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+        nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits | ForEach-Object {
+            $name, $busy, $used, $size, $temp = $_ -split ', '
+            "{0}: {1}% busy, VRAM {2:N1} of {3:N1} GB used, {4}°C" -f $name, $busy, ($used / 1KB), ($size / 1KB), $temp
+        }
+    }
+    Show-Usage $rows 'GPU %' 'VRAM MB' $Top $Mem
+}
+
+function Show-Usage($Rows, [string]$UsageLabel, [string]$MemLabel, [int]$Top, [bool]$ByMem) {
+    $order = if ($ByMem) { $MemLabel, $UsageLabel } else { $UsageLabel, $MemLabel }
+    $Rows | Group-Object Name | ForEach-Object {
+        [pscustomobject]@{
+            Name        = $_.Name
+            $UsageLabel = [math]::Round(($_.Group | Measure-Object Usage -Sum).Sum, 1)
+            $MemLabel   = [int](($_.Group | Measure-Object Bytes -Sum).Sum / 1MB)
+            Count       = $_.Count
+        }
+    } | Sort-Object $order -Descending | Select-Object -First $Top |
+        Format-Table Name, @{ Name = $UsageLabel; Expression = $UsageLabel; FormatString = 'N1' }, $MemLabel, Count -AutoSize
+}
+
+# ---- keys: the shortcuts we've set up, read live from each app's config ----
+#   keys              all of them, system-wide ones last (nearest the prompt)
+#   keys win+w        only rows containing that text (key, app or description)
+# AutoHotkey descriptions are the comment on or right above each hotkey.
+function keys([string]$Filter) {
+    $rows = [Collections.Generic.List[object]]::new()
+    function Add-Key($App, $Keys, $Does) { $rows.Add([pscustomobject]@{ App = $App; Keys = $Keys; Does = "$Does".Trim() }) }
+    function Read-Json($Path) { if (Test-Path $Path) { Get-Content $Path -Raw | ConvertFrom-Json } }
+    # ctrl+shift+d -> Ctrl+Shift+D
+    function Format-Key($Keys) { (Get-Culture).TextInfo.ToTitleCase("$Keys".ToLower()) }
+    # switchToTab, next-file, open_in_explorer -> separate words
+    function Format-Words($Text) { ("$Text" -creplace '([a-z])([A-Z])', '$1 $2' -replace '[_-]', ' ').ToLower().Trim() }
+    # Windows virtual key number -> name
+    function Get-KeyName([int]$Code) {
+        $known = @{ 16 = 'Shift'; 17 = 'Ctrl'; 18 = 'Alt'; 32 = 'Space'; 91 = 'Win'; 92 = 'Win'; 93 = 'Menu'; 160 = 'Shift'; 161 = 'Shift'
+            162 = 'Ctrl'; 163 = 'Ctrl'; 164 = 'Alt'; 165 = 'Alt'; 187 = '='; 189 = '-'; 191 = '/'; 192 = '`'; 260 = 'Win' }
+        $known[$Code] ?? [string][ConsoleKey]$Code
+    }
+
+    # mpv
+    foreach ($line in Get-Content "$env:APPDATA\mpv\input.conf" -ErrorAction SilentlyContinue) {
+        if ($line -match '^\s*([^#\s]\S*)\s+(.+)$') { Add-Key 'mpv' $Matches[1] $Matches[2] }
+    }
+    Get-ChildItem "$env:APPDATA\mpv\scripts\*.lua" -ErrorAction SilentlyContinue |
+        Select-String '^\s*mp\.add_(?:forced_)?key_binding\("([^"]+)",\s*"([^"]+)"' |
+        ForEach-Object { Add-Key 'mpv' $_.Matches[0].Groups[1].Value (Format-Words $_.Matches[0].Groups[2].Value) }
+
+    # opencode
+    foreach ($bind in (Read-Json "$HOME\.config\opencode\cli.json").keybinds.PSObject.Properties) {
+        Add-Key 'opencode' ((Format-Key $bind.Value) -replace ',', ', ') ($bind.Name -replace '\.', ' ')
+    }
+
+    # Claude Code (null means a default was switched off)
+    foreach ($group in (Read-Json "$HOME\.claude\keybindings.json").bindings) {
+        foreach ($bind in $group.bindings.PSObject.Properties | Where-Object Value) {
+            Add-Key 'Claude Code' (Format-Key $bind.Name) ($bind.Value -replace '^command:', '/' -replace ':', ' ')
+        }
+    }
+
+    # PowerShell prompt
+    foreach ($bind in Get-PSReadLineKeyHandler -Bound | Where-Object Group -eq 'Custom') {
+        Add-Key 'PowerShell prompt' $bind.Key $bind.Description
+    }
+
+    # Windows Terminal
+    $terminal = Read-Json "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
+    foreach ($bind in @($terminal.keybindings) + @($terminal.actions) | Where-Object keys) {
+        $does = if ($bind.id) { Format-Words ($bind.id -replace '^\w+\.') }
+                elseif ($bind.command -is [string]) { Format-Words $bind.command }
+                else { "$(Format-Words $bind.command.action) $($bind.command.index)" }
+        # Its tab numbers start at 0
+        Add-Key 'Windows Terminal' (Format-Key ($bind.keys -join ', ')) ($does -replace 'tab ?(\d+)', { "tab $([int]$_.Groups[1].Value + 1)" })
+    }
+
+    # AutoHotkey: the scripts Windows starts at login
+    $ahk = @{}
+    foreach ($file in Get-ChildItem (Join-Path ([Environment]::GetFolderPath('Startup')) '*.ahk')) {
+        $comment = ''; $inComment = $false
+        foreach ($line in Get-Content $file) {
+            if ($line -match '^\s*;\s*(.*)$') {
+                if (-not $inComment) { $comment = $Matches[1] }
+                $inComment = $true
+                continue
+            }
+            $inComment = $false
+            if ($line -match '^\s*([\^!+#<>*~$]*)(\w+)::\s*([^;]*?)\s*(?:;\s*(.+))?$') {
+                $mods, $key, $body, $note = $Matches[1], $Matches[2], $Matches[3], $Matches[4]
+                $combo = @(
+                    if ($mods.Contains('^')) { 'Ctrl' }
+                    if ($mods.Contains('!')) { 'Alt' }
+                    if ($mods.Contains('+')) { 'Shift' }
+                    if ($mods.Contains('#')) { 'Win' }
+                    if ($key.Length -eq 1) { $key.ToUpper() } else { $key }
+                ) -join '+'
+                # Drop the comment's own "Press Win+W to" / "Win + Q ->" / "F20 for"
+                $does = ($note, $comment, (Format-Words ($body -replace '\(\)')) | Where-Object { $_ } | Select-Object -First 1) -replace '^.*?->\s*' -replace '^Press \S+ (to )?' -replace '^F\d+ (for )?'
+                $ahk[$combo] = $does
+                Add-Key 'AutoHotkey' $combo $does
+            } else { $comment = '' }
+        }
+    }
+
+    # PowerToys: every hotkey of the modules that are switched on
+    $powerToys = "$env:LOCALAPPDATA\Microsoft\PowerToys"
+    $enabled = (Read-Json "$powerToys\settings.json").enabled.PSObject.Properties | Where-Object Value | ForEach-Object Name
+    foreach ($module in $enabled) {
+        $path = "$powerToys\$module\settings.json"
+        $found = @()
+        if ($module -eq 'CmdPal') {
+            $path = "$env:LOCALAPPDATA\Packages\Microsoft.CommandPalette_8wekyb3d8bbwe\LocalState\settings.json"
+        }
+        if (Test-Path $path) {
+            $found = [regex]::Matches((Get-Content $path -Raw), '"([\w-]+)"\s*:\s*(?:\{\s*"value"\s*:\s*)?(\{\s*"win"[^}]*\})')
+        }
+        foreach ($match in $found) {
+            $hotkey = $match.Groups[2].Value | ConvertFrom-Json
+            $name = $match.Groups[1].Value
+            if (-not $hotkey.code -or $name -like 'Default*') { continue }
+            $combo = @(
+                if ($hotkey.ctrl) { 'Ctrl' }
+                if ($hotkey.alt) { 'Alt' }
+                if ($hotkey.shift) { 'Shift' }
+                if ($hotkey.win) { 'Win' }
+                Get-KeyName $hotkey.code
+            ) -join '+'
+            $action = (Format-Words $name) -replace '\b(activation|hotkey|shortcut|fancyzones)\b' -replace '\s+', ' '
+            Add-Key 'PowerToys' $combo ("${module}: $($action.Trim())" -replace ': $')
+        }
+    }
+    if ($enabled -contains 'Keyboard Manager') {
+        $remaps = Read-Json "$powerToys\Keyboard Manager\default.json"
+        foreach ($remap in @($remaps.remapKeys.inProcess) + @($remaps.remapShortcuts.global) | Where-Object originalKeys) {
+            $from, $to = $remap.originalKeys, $remap.newRemapKeys | ForEach-Object { ($_ -split ';' | ForEach-Object { Get-KeyName $_ }) -join '+' }
+            Add-Key 'PowerToys' $from ("sends $to" + $(if ($ahk[$to]) { ", AutoHotkey: $($ahk[$to])" }))
+        }
+    }
+
+    $rows | Where-Object { "$($_.App) $($_.Keys) $($_.Does)".Contains($Filter, 'OrdinalIgnoreCase') } |
+        Format-Table Keys, Does -GroupBy App -Wrap
+    if (-not $Filter) { 'nvim lists its own: press Space s k inside it.' }
+}
 
 
 
