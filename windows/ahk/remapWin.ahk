@@ -83,9 +83,9 @@ return
         OpenPathInExplorer(clipboardFolder)
 return
 
-; Press Win+Q to open the file or folder in the clipboard, like double-clicking it.
-; Does nothing if the clipboard isn't a real path. (Windows Search is still on Win+S.)
-#q::
+; Press Shift+Win+W to open the file or folder in the clipboard, like double-clicking it.
+; Does nothing if the clipboard isn't a real path.
++#w::
     clipboardPath := PathFromText(Clipboard)
     clipboardFolder := FolderOf(clipboardPath)
     if (clipboardPath = "")
@@ -95,6 +95,7 @@ return
         return
     }
 
+    KeyWait, Shift  ; some apps start in safe mode if it's held
     Run, "%clipboardPath%", %clipboardFolder%, UseErrorLevel
     ; e.g. no app set for this type: let Explorer ask. 1223 = admin prompt was declined
     if (ErrorLevel && A_LastError != 1223)

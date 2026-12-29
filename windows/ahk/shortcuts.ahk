@@ -5,14 +5,14 @@
 ; Alt + Space -> Left Click
 !Space::Click
 
-; Ctrl + Win + Z -> copy the path of the newest screenshot
-^#z::CopyLatestScreenshot()
+; Win + Q -> copy the path of the newest screenshot (Windows Search is still on Win + S)
+#q::CopyLatestScreenshot()
 
-; Ctrl + Win + W -> paste the path of the newest screenshot (it stays on the clipboard)
-^#w::
+; Shift + Win + Q -> paste the path of the newest screenshot (it stays on the clipboard)
++#q::
     if CopyLatestScreenshot() {
         ; Let go of the hotkey first, so the app sees a plain paste
-        while KeyDown("w") || KeyDown("LWin") || KeyDown("RWin") || KeyDown("Ctrl")
+        while KeyDown("q") || KeyDown("LWin") || KeyDown("RWin") || KeyDown("Shift")
             Sleep, 10
         ; Windows Terminal may not have Ctrl+V bound to paste; Shift+Insert is by default
         if WinActive("ahk_exe WindowsTerminal.exe")
